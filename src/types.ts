@@ -1,0 +1,177 @@
+/**
+ * OpenProject API v3 HAL+JSON link object.
+ */
+export interface OpenProjectHalLink {
+	href: string | null;
+	title?: string;
+}
+
+/**
+ * OpenProject Formattable text object (e.g., work package description).
+ */
+export interface OpenProjectFormattable {
+	format: string;
+	raw: string | null;
+	html: string;
+}
+
+/**
+ * OpenProject User resource (/api/v3/users/me).
+ */
+export interface OpenProjectUser {
+	id: number;
+	name: string;
+	login?: string;
+	firstName?: string;
+	lastName?: string;
+	email?: string;
+}
+
+/**
+ * OpenProject Project resource (/api/v3/projects).
+ */
+export interface OpenProjectProject {
+	id: number;
+	identifier: string;
+	name: string;
+	active?: boolean;
+}
+
+/**
+ * OpenProject Type resource (/api/v3/types).
+ */
+export interface OpenProjectType {
+	id: number;
+	name: string;
+	color?: string;
+	position?: number;
+	isDefault?: boolean;
+}
+
+/**
+ * OpenProject Status resource (/api/v3/statuses).
+ */
+export interface OpenProjectStatus {
+	id: number;
+	name: string;
+	isClosed: boolean;
+	color?: string;
+	isDefault?: boolean;
+	isReadonly?: boolean;
+}
+
+/**
+ * OpenProject Priority resource (/api/v3/priorities).
+ */
+export interface OpenProjectPriority {
+	id: number;
+	name: string;
+	position?: number;
+	isDefault?: boolean;
+	isActive?: boolean;
+}
+
+/**
+ * OpenProject Category resource (/api/v3/categories/{id}).
+ */
+export interface OpenProjectCategory {
+	id: number;
+	name: string;
+	projectId?: number;
+	projectName?: string;
+}
+
+/**
+ * OpenProject Work Package resource (/api/v3/work_packages).
+ */
+export interface OpenProjectWorkPackage {
+	id: number;
+	lockVersion: number;
+	subject: string;
+	description?: OpenProjectFormattable | null;
+	startDate?: string | null;
+	dueDate?: string | null;
+	date?: string | null;
+	estimatedTime?: string | null;
+	spentTime?: string | null;
+	percentageDone?: number | null;
+	createdAt?: string;
+	updatedAt?: string;
+	_links: {
+		self: OpenProjectHalLink;
+		project?: OpenProjectHalLink;
+		type?: OpenProjectHalLink;
+		status?: OpenProjectHalLink;
+		priority?: OpenProjectHalLink;
+		category?: OpenProjectHalLink | null;
+		assignee?: OpenProjectHalLink | null;
+		author?: OpenProjectHalLink;
+		version?: OpenProjectHalLink | null;
+		parent?: OpenProjectHalLink | null;
+	};
+}
+
+/**
+ * OpenProject HAL+JSON Collection response.
+ */
+export interface OpenProjectCollection<T> {
+	_type: 'Collection';
+	total: number;
+	count: number;
+	pageSize: number;
+	offset: number;
+	_embedded: {
+		elements: T[];
+	};
+}
+
+/**
+ * Cached OpenProject instance metadata used to populate filter and mapping UIs.
+ */
+export interface OpenProjectMetadataCache {
+	lastFetchedAt: string | null;
+	currentUserName: string | null;
+	projects: OpenProjectProject[];
+	types: OpenProjectType[];
+	statuses: OpenProjectStatus[];
+	priorities: OpenProjectPriority[];
+	categories: OpenProjectCategory[];
+}
+
+export type FilterStatusScope = 'open' | 'closed' | 'all' | 'custom';
+
+/**
+ * Raw OpenProject API v3 filter item, e.g. { status: { operator: "o", values: [] } }.
+ */
+export type OpenProjectFilterEntry = Record<
+	string,
+	{
+		operator: string;
+		values: string[];
+	}
+>;
+
+/**
+ * A single filter rule that syncs matching work packages into one target folder.
+ */
+export interface SyncFilterRule {
+	id: string;
+	name: string;
+	enabled: boolean;
+	targetFolder: string;
+	assignedToMe: boolean;
+	statusScope: FilterStatusScope;
+	statusIds: number[];
+	projectIds: number[];
+	typeIds: number[];
+	categoryIds: number[];
+	customFiltersJson: string;
+}
+
+/**
+ * Validation issue for filter folder configuration.
+ */
+export interface FilterFolderIssue {
+	filterId: string;
+	message: string;
+}

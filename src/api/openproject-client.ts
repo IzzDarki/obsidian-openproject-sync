@@ -1,0 +1,363 @@
+import type { RequestUrlParam } from 'obsidian';
+import {
+	OpenProjectCategory,
+	OpenProjectCollection,
+	OpenProjectFilterEntry,
+	OpenProjectMetadataCache,
+	OpenProjectPriority,
+	OpenProjectProject,
+	OpenProjectStatus,
+	OpenProjectType,
+	OpenProjectUser,
+	OpenProjectWorkPackage,
+	SyncFilterRule,
+} from '../types';
+import { failure, Result, success } from '../util/result';
+
+export interface HttpResponse {
+	status: number;
+	json: unknown;
+	text: string;
+}
+
+export type HttpRequester = (params: RequestUrlParam) => Promise<HttpResponse>;
+
+export class OpenProjectApiError extends Error {
+	readonly status: number;
+
+	constructor(message: string, status = 0) {
+		super(message);
+		this.name = 'OpenProjectApiError';
+		this.status = status;
+	}
+}
+
+/**
+ * Normalizes an OpenProject base URL by trimming whitespace and trailing slashes.
+ */
+export function normalizeBaseUrl(baseUrl: string): string {
+	return baseUrl.trim().replace(/\/+$/, '');
+}
+
+/**
+ * UTF-8 safe base64 encoder compatible with both browser and mobile runtimes.
+ */
+function encodeBase64Utf8(value: string): string {
+	const bytes = new TextEncoder().encode(value);
+	let binary = '';
+	for (const byte of bytes) {
+		binary += String.fromCharCode(byte);
+	}
+	return btoa(binary);
+}
+
+/**
+ * Builds the OpenProject API v3 `filters` array from a SyncFilterRule.
+ */
+export function buildWorkPackageFilters(
+	filter: SyncFilterRule,
+): Result<OpenProjectFilterEntry[], OpenProjectApiError> {
+	const entries: OpenProjectFilterEntry[] = [];
+
+	if (filter.assignedToMe) {
+		entries.push({
+			assignee: { operator: '=', values: ['me'] },
+		});
+	}
+
+	if (filter.statusScope === 'open') {
+		entries.push({
+			status: { operator: 'o', values: [] },
+		});
+	} else if (filter.statusScope === 'closed') {
+		entries.push({
+			status: { operator: 'c', values: [] },
+		});
+	} else if (
+		filter.statusScope === 'custom' &&
+		filter.statusIds.length > 0
+	) {
+		entries.push({
+			status: {
+				operator: '=',
+				values: filter.statusIds.map((id) => String(id)),
+			},
+		});
+	}
+
+	if (filter.projectIds.length > 0) {
+		entries.push({
+			project: {
+				operator: '=',
+				values: filter.projectIds.map((id) => String(id)),
+			},
+		});
+	}
+
+	if (filter.typeIds.length > 0) {
+		entries.push({
+			type: {
+				operator: '=',
+				values: filter.typeIds.map((id) => String(id)),
+			},
+		});
+	}
+
+	if (filter.categoryIds.length > 0) {
+		entries.push({
+			category: {
+				operator: '=',
+				values: filter.categoryIds.map((id) => String(id)),
+			},
+		});
+	}
+
+	const rawCustom = filter.customFiltersJson.trim();
+	if (rawCustom) {
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(rawCustom);
+		} catch {
+			return failure(
+				new OpenProjectApiError(
+					`Filter "${filter.name}" has invalid custom filters JSON.`,
+				),
+			);
+		}
+		if (!Array.isArray(parsed)) {
+			return failure(
+				new OpenProjectApiError(
+					`Filter "${filter.name}" custom filters JSON must be a JSON array.`,
+				),
+			);
+		}
+		for (const item of parsed) {
+			if (item && typeof item === 'object' && !Array.isArray(item)) {
+				entries.push(item as OpenProjectFilterEntry);
+			}
+		}
+	}
+
+	return success(entries);
+}
+
+export interface OpenProjectClientConfig {
+	getBaseUrl: () => string;
+	getApiToken: () => string | null;
+	requester: HttpRequester;
+}
+
+/**
+ * OpenProject REST API v3 client returning Result values for explicit error handling.
+ */
+export class OpenProjectClient {
+	private readonly getBaseUrl: () => string;
+	private readonly getApiToken: () => string | null;
+	private readonly requester: HttpRequester;
+
+	constructor(config: OpenProjectClientConfig) {
+		this.getBaseUrl = config.getBaseUrl;
+		this.getApiToken = config.getApiToken;
+		this.requester = config.requester;
+	}
+
+	/**
+	 * Verifies connectivity and credentials via GET /api/v3/users/me.
+	 */
+	async testConnection(): Promise<Result<OpenProjectUser, OpenProjectApiError>> {
+		return this.requestJson<OpenProjectUser>('/api/v3/users/me');
+	}
+
+	/**
+	 * Fetches projects, types, statuses, priorities, and project categories.
+	 */
+	async fetchMetadata(): Promise<
+		Result<OpenProjectMetadataCache, OpenProjectApiError>
+	> {
+		const [userRes, projectsRes, typesRes, statusesRes, prioritiesRes] =
+			await Promise.all([
+				this.testConnection(),
+				this.fetchAllPages<OpenProjectProject>('/api/v3/projects'),
+				this.fetchAllPages<OpenProjectType>('/api/v3/types'),
+				this.fetchAllPages<OpenProjectStatus>('/api/v3/statuses'),
+				this.fetchAllPages<OpenProjectPriority>('/api/v3/priorities'),
+			]);
+
+		if (userRes.isFailure()) return failure(userRes.value as OpenProjectApiError);
+		if (projectsRes.isFailure()) return failure(projectsRes.value as OpenProjectApiError);
+		if (typesRes.isFailure()) return failure(typesRes.value as OpenProjectApiError);
+		if (statusesRes.isFailure()) return failure(statusesRes.value as OpenProjectApiError);
+		if (prioritiesRes.isFailure()) return failure(prioritiesRes.value as OpenProjectApiError);
+
+		const user = userRes.value as OpenProjectUser;
+		const projects = projectsRes.value as OpenProjectProject[];
+		const types = typesRes.value as OpenProjectType[];
+		const statuses = statusesRes.value as OpenProjectStatus[];
+		const priorities = prioritiesRes.value as OpenProjectPriority[];
+
+		const categoriesById = new Map<number, OpenProjectCategory>();
+		const activeProjects = projects.filter((p) => p.active !== false);
+
+		for (const project of activeProjects) {
+			const categoryRes = await this.fetchAllPages<OpenProjectCategory>(
+				`/api/v3/projects/${project.id}/categories`,
+			);
+			if (categoryRes.isFailure()) {
+				const err = categoryRes.value as OpenProjectApiError;
+				if (err.status === 403 || err.status === 404) {
+					continue;
+				}
+				return failure(err);
+			}
+
+			for (const category of categoryRes.value as OpenProjectCategory[]) {
+				if (!categoriesById.has(category.id)) {
+					categoriesById.set(category.id, {
+						...category,
+						projectId: project.id,
+						projectName: project.name,
+					});
+				}
+			}
+		}
+
+		return success({
+			lastFetchedAt: new Date().toISOString(),
+			currentUserName: user.name,
+			projects,
+			types,
+			statuses,
+			priorities,
+			categories: Array.from(categoriesById.values()),
+		});
+	}
+
+	/**
+	 * Fetches all work packages matching the given filter across all pages.
+	 */
+	async fetchWorkPackages(
+		filter: SyncFilterRule,
+	): Promise<Result<OpenProjectWorkPackage[], OpenProjectApiError>> {
+		const filtersResult = buildWorkPackageFilters(filter);
+		if (filtersResult.isFailure()) {
+			return failure(filtersResult.value as OpenProjectApiError);
+		}
+
+		const filters = filtersResult.value as OpenProjectFilterEntry[];
+		const extraParams: Record<string, string> = {};
+		if (filters.length > 0) {
+			extraParams.filters = JSON.stringify(filters);
+		}
+		return this.fetchAllPages<OpenProjectWorkPackage>(
+			'/api/v3/work_packages',
+			extraParams,
+		);
+	}
+
+	private async fetchAllPages<T>(
+		path: string,
+		extraParams: Record<string, string> = {},
+	): Promise<Result<T[], OpenProjectApiError>> {
+		const pageSize = 100;
+		let offset = 1;
+		const allElements: T[] = [];
+
+		while (true) {
+			const params = new URLSearchParams({
+				pageSize: String(pageSize),
+				offset: String(offset),
+				...extraParams,
+			});
+			const separator = path.includes('?') ? '&' : '?';
+			const pageRes = await this.requestJson<OpenProjectCollection<T>>(
+				`${path}${separator}${params.toString()}`,
+			);
+			if (pageRes.isFailure()) {
+				return failure(pageRes.value as OpenProjectApiError);
+			}
+
+			const collection = pageRes.value as OpenProjectCollection<T>;
+			const elements = collection._embedded?.elements ?? [];
+			allElements.push(...elements);
+
+			if (allElements.length >= collection.total || elements.length === 0) {
+				break;
+			}
+			offset += 1;
+		}
+
+		return success(allElements);
+	}
+
+	private async requestJson<T>(
+		path: string,
+		method: 'GET' | 'PATCH' | 'POST' = 'GET',
+		body?: unknown,
+	): Promise<Result<T, OpenProjectApiError>> {
+		const baseUrl = normalizeBaseUrl(this.getBaseUrl());
+		if (!baseUrl) {
+			return failure(
+				new OpenProjectApiError(
+					'OpenProject instance URL is not configured.',
+				),
+			);
+		}
+
+		const token = this.getApiToken();
+		if (!token) {
+			return failure(
+				new OpenProjectApiError(
+					'OpenProject API token is missing in secret storage.',
+				),
+			);
+		}
+
+		const headers: Record<string, string> = {
+			Authorization: `Basic ${encodeBase64Utf8(`apikey:${token}`)}`,
+			Accept: 'application/hal+json, application/json',
+		};
+
+		let serializedBody: string | undefined;
+		if (body !== undefined) {
+			headers['Content-Type'] = 'application/json';
+			serializedBody = JSON.stringify(body);
+		}
+
+		try {
+			const response = await this.requester({
+				url: `${baseUrl}${path}`,
+				method,
+				headers,
+				body: serializedBody,
+			});
+
+			if (response.status < 200 || response.status >= 300) {
+				return failure(
+					new OpenProjectApiError(
+						this.extractErrorMessage(response),
+						response.status,
+					),
+				);
+			}
+
+			return success(response.json as T);
+		} catch (err) {
+			const message = err instanceof Error ? err.message : String(err);
+			return failure(
+				new OpenProjectApiError(`Network request failed: ${message}`),
+			);
+		}
+	}
+
+	private extractErrorMessage(response: HttpResponse): string {
+		if (
+			response.json &&
+			typeof response.json === 'object' &&
+			'message' in response.json &&
+			typeof (response.json as { message?: unknown }).message === 'string'
+		) {
+			return `OpenProject API error (${response.status}): ${(response.json as { message: string }).message}`;
+		}
+		return `OpenProject API request failed with HTTP ${response.status}.`;
+	}
+}

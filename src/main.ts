@@ -1,114 +1,49 @@
-import {
-	Editor,
-	MarkdownView,
-	MarkdownFileInfo,
-	Modal,
-	Notice,
-	Plugin,
-} from 'obsidian';
+import { Plugin, requestUrl } from 'obsidian';
+import { OpenProjectClient } from './api/openproject-client';
+import { registerCommands } from './commands';
 import {
 	DEFAULT_SETTINGS,
-	MyPluginSettings,
-	SampleSettingTab,
+	EMPTY_METADATA_CACHE,
+	OpenProjectSyncSettings,
 } from './settings';
+import { OpenProjectSettingTab } from './ui/settings-tab';
 
-// Remember to rename these classes and interfaces!
+export default class OpenProjectSyncPlugin extends Plugin {
+	settings!: OpenProjectSyncSettings;
+	client!: OpenProjectClient;
 
-export default class MyPlugin extends Plugin {
-	settings!: MyPluginSettings;
-
-	async onload() {
+	async onload(): Promise<void> {
 		await this.loadSettings();
 
-		// This creates an icon in the left ribbon.
-		this.addRibbonIcon('dice', 'Sample', (_evt: MouseEvent) => {
-			// Called when the user clicks the icon.
-			new Notice('This is a notice!');
+		this.client = new OpenProjectClient({
+			getBaseUrl: () => this.settings.baseUrl,
+			getApiToken: () =>
+				this.settings.apiKeySecretId
+					? this.app.secretStorage.getSecret(this.settings.apiKeySecretId)
+					: null,
+			requester: (params) => requestUrl({ ...params, throw: false }),
 		});
 
-		// This adds a status bar item to the bottom of the app. Does not work on mobile apps.
-		const statusBarItemEl = this.addStatusBarItem();
-		statusBarItemEl.setText('Status bar text');
-
-		// This adds a simple command that can be triggered anywhere
-		this.addCommand({
-			id: 'open-modal-simple',
-			name: 'Open modal (simple)',
-			callback: () => {
-				new SampleModal(this.app).open();
-			},
-		});
-		// This adds an editor command that can perform some operation on the current editor instance
-		this.addCommand({
-			id: 'replace-selected',
-			name: 'Replace selected content',
-			editorCallback: (
-				editor: Editor,
-				_ctx: MarkdownView | MarkdownFileInfo,
-			) => {
-				editor.replaceSelection('Sample editor command');
-			},
-		});
-		// This adds a complex command that can check whether the current state of the app allows execution of the command
-		this.addCommand({
-			id: 'open-modal-complex',
-			name: 'Open modal (complex)',
-			checkCallback: (checking: boolean) => {
-				// Conditions to check
-				const markdownView =
-					this.app.workspace.getActiveViewOfType(MarkdownView);
-				if (markdownView) {
-					// If checking is true, we're simply "checking" if the command can be run.
-					// If checking is false, then we want to actually perform the operation.
-					if (!checking) {
-						new SampleModal(this.app).open();
-					}
-
-					// This command will only show up in Command Palette when the check function returns true
-					return true;
-				}
-				return false;
-			},
-		});
-
-		// This adds a settings tab so the user can configure various aspects of the plugin
-		this.addSettingTab(new SampleSettingTab(this.app, this));
-
-		// If the plugin hooks up any global DOM events (on parts of the app that doesn't belong to this plugin)
-		// Using this function will automatically remove the event listener when this plugin is disabled.
-		this.registerDomEvent(activeDocument, 'click', (_evt: MouseEvent) => {
-			new Notice('Click');
-		});
-
-		// When registering intervals, this function will automatically clear the interval when the plugin is disabled.
-		this.registerInterval(
-			window.setInterval(() => console.log('setInterval'), 5 * 60 * 1000),
-		);
+		registerCommands(this);
+		this.addSettingTab(new OpenProjectSettingTab(this.app, this));
 	}
 
-	onunload() {}
+	onunload(): void {}
 
-	async loadSettings() {
-		this.settings = Object.assign(
+	async loadSettings(): Promise<void> {
+		const loaded = (await this.loadData()) as Partial<OpenProjectSyncSettings> | null;
+		this.settings = Object.assign({}, DEFAULT_SETTINGS, loaded);
+		this.settings.cachedMetadata = Object.assign(
 			{},
-			DEFAULT_SETTINGS,
-			(await this.loadData()) as Partial<MyPluginSettings>,
+			EMPTY_METADATA_CACHE,
+			loaded?.cachedMetadata,
 		);
+		if (!Array.isArray(this.settings.filters)) {
+			this.settings.filters = [...DEFAULT_SETTINGS.filters];
+		}
 	}
 
-	async saveSettings() {
+	async saveSettings(): Promise<void> {
 		await this.saveData(this.settings);
-	}
-}
-
-class SampleModal extends Modal {
-	onOpen() {
-		const { contentEl } = this;
-		contentEl.setText('Woah!');
-	}
-
-	onClose() {
-		const { contentEl } = this;
-		contentEl.empty();
 	}
 }
