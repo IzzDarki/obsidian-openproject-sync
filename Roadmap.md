@@ -49,18 +49,18 @@ This roadmap outlines the architecture, design principles, and phased milestones
 ### Milestone 2 — Global Attribute & Value Mapping (`v0.2.0`)
 **Goal:** Provide a flexible, user-friendly global mapping engine with strong defaults and building blocks.
 
-- [ ] Define global mapping rule schema (`src/types.ts`, `src/settings.ts`):
+- [x] Define global mapping rule schema (`src/types.ts`, `src/settings.ts`):
   - OpenProject source attribute (`id`, `subject`, `status`, `type`, `priority`, `category`, `project`, `assignee`, `author`, `version`, `startDate`, `dueDate`, `estimatedTime`, `percentageDone`, `createdAt`, `updatedAt`, `url`).
   - Target Obsidian frontmatter property name.
   - Per-field direction permission (`both`, `pull_only`, `push_only`, clamped by global direction settings).
-- [ ] Implement value transformers (`src/mapping/transformers.ts`):
+- [x] Implement value transformers (`src/mapping/transformers.ts`):
   - `passthrough` (direct string/number/date)
   - `map` (custom value lookup table, e.g., `"In progress"` → `"doing"`, `"Closed"` → `"done"`, with configurable unmapped fallback)
   - `boolean_status` (maps OpenProject `status.isClosed` → `completed: true/false`)
   - `duration_hours` (converts ISO 8601 duration like `PT2H30M` ↔ numeric hours `2.5`)
   - `date` (`YYYY-MM-DD` normalization)
   - `wikilink` (optional `[[Value]]` formatting)
-- [ ] Ship out-of-the-box default mappings and one-click **building-block presets** (e.g., *Standard Task Frontmatter*, *Obsidian Tasks `completed` boolean*, *Time Estimate in Hours*) in the settings tab.
+- [x] Ship out-of-the-box default mappings and one-click **building-block presets** (e.g., *Standard Task Frontmatter*, *Obsidian Tasks `completed` boolean*, *Time Estimate in Hours*) in the settings tab.
 
 ---
 

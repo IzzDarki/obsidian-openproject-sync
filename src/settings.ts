@@ -1,4 +1,5 @@
 import {
+	AttributeMappingRule,
 	FilterFolderIssue,
 	OpenProjectCategory,
 	OpenProjectMetadataCache,
@@ -16,6 +17,7 @@ export interface OpenProjectSyncSettings {
 	autoSyncIntervalMinutes: number;
 	syncOnStartup: boolean;
 	filters: SyncFilterRule[];
+	mappings: AttributeMappingRule[];
 	cachedMetadata: OpenProjectMetadataCache;
 }
 
@@ -46,6 +48,95 @@ export function createDefaultFilter(index = 1): SyncFilterRule {
 	};
 }
 
+export const DEFAULT_MAPPINGS: AttributeMappingRule[] = [
+	{
+		id: 'rule-subject',
+		opAttribute: 'subject',
+		frontmatterKey: 'Title',
+		direction: 'pull_only',
+		transform: 'passthrough',
+	},
+	{
+		id: 'rule-status',
+		opAttribute: 'status',
+		frontmatterKey: 'Status',
+		direction: 'pull_only',
+		transform: 'passthrough',
+	},
+	{
+		id: 'rule-type',
+		opAttribute: 'type',
+		frontmatterKey: 'Type',
+		direction: 'pull_only',
+		transform: 'passthrough',
+	},
+	{
+		id: 'rule-priority',
+		opAttribute: 'priority',
+		frontmatterKey: 'Priority',
+		direction: 'pull_only',
+		transform: 'passthrough',
+	},
+	{
+		id: 'rule-project',
+		opAttribute: 'project',
+		frontmatterKey: 'Project',
+		direction: 'pull_only',
+		transform: 'passthrough',
+	},
+	{
+		id: 'rule-category',
+		opAttribute: 'category',
+		frontmatterKey: 'Category',
+		direction: 'pull_only',
+		transform: 'passthrough',
+	},
+	{
+		id: 'rule-assignee',
+		opAttribute: 'assignee',
+		frontmatterKey: 'Assignee',
+		direction: 'pull_only',
+		transform: 'passthrough',
+	},
+	{
+		id: 'rule-startDate',
+		opAttribute: 'startDate',
+		frontmatterKey: 'Planned',
+		direction: 'pull_only',
+		transform: 'date',
+	},
+	{
+		id: 'rule-dueDate',
+		opAttribute: 'dueDate',
+		frontmatterKey: 'Due',
+		direction: 'pull_only',
+		transform: 'datetime',
+	},
+	{
+		id: 'rule-url',
+		opAttribute: 'url',
+		frontmatterKey: 'OpenProject URL',
+		direction: 'pull_only',
+		transform: 'passthrough',
+	},
+	{
+		id: 'rule-done',
+		opAttribute: 'status',
+		frontmatterKey: 'Done',
+		direction: 'pull_only',
+		transform: 'transition_datetime',
+		triggerValues: ['Closed'],
+	},
+	{
+		id: 'rule-cancelled',
+		opAttribute: 'status',
+		frontmatterKey: 'Cancelled',
+		direction: 'pull_only',
+		transform: 'transition_datetime',
+		triggerValues: ['Rejected'],
+	},
+];
+
 export const DEFAULT_SETTINGS: OpenProjectSyncSettings = {
 	baseUrl: '',
 	apiKeySecretId: '',
@@ -70,6 +161,7 @@ export const DEFAULT_SETTINGS: OpenProjectSyncSettings = {
 			customFiltersJson: '',
 		},
 	],
+	mappings: [...DEFAULT_MAPPINGS],
 	cachedMetadata: { ...EMPTY_METADATA_CACHE },
 };
 

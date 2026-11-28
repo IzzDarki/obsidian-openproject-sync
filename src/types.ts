@@ -176,3 +176,46 @@ export interface FilterFolderIssue {
 	filterId: string;
 	message: string;
 }
+
+export type OpenProjectAttributeKey =
+	| 'id'
+	| 'subject'
+	| 'status'
+	| 'type'
+	| 'priority'
+	| 'category'
+	| 'project'
+	| 'assignee'
+	| 'author'
+	| 'version'
+	| 'startDate'
+	| 'dueDate'
+	| 'estimatedTime'
+	| 'spentTime'
+	| 'percentageDone'
+	| 'createdAt'
+	| 'updatedAt'
+	| 'url';
+
+export type MappingDirection = 'both' | 'pull_only' | 'push_only';
+
+export type ValueTransformType =
+	| 'passthrough'
+	| 'map'
+	| 'boolean_status'
+	| 'duration_hours'
+	| 'date'
+	| 'datetime'
+	| 'transition_datetime';
+
+export interface AttributeMappingRule {
+	id: string;
+	opAttribute: OpenProjectAttributeKey;
+	frontmatterKey: string;
+	direction: MappingDirection;
+	transform: ValueTransformType;
+	/** For transition_datetime: one or more values (OR logic) the opAttribute must equal to trigger writing the timestamp. */
+	triggerValues?: string[];
+	valueMap?: Record<string, string>;
+	fallback?: string;
+}

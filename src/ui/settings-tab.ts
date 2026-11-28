@@ -2,11 +2,18 @@ import { App, Notice, PluginSettingTab, SecretComponent, Setting } from 'obsidia
 import type OpenProjectSyncPlugin from '../main';
 import {
 	createDefaultFilter,
+	DEFAULT_MAPPINGS,
 	getCategoriesForProjects,
 	getTypesForProjects,
 	validateFilterFolders,
 } from '../settings';
-import { FilterStatusScope, SyncFilterRule } from '../types';
+import {
+	AttributeMappingRule,
+	FilterStatusScope,
+	OpenProjectAttributeKey,
+	SyncFilterRule,
+	ValueTransformType,
+} from '../types';
 
 export class OpenProjectSettingTab extends PluginSettingTab {
 	private readonly plugin: OpenProjectSyncPlugin;
@@ -22,6 +29,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 
 		this.renderConnectionSection(containerEl);
 		this.renderSyncDirectionSection(containerEl);
+		this.renderMappingsSection(containerEl);
 		this.renderFiltersSection(containerEl);
 	}
 
@@ -110,21 +118,6 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName('Sync from vault to OpenProject')
-			.setDesc(
-				'Push local frontmatter changes back to OpenProject (available in Milestone 4).',
-			)
-			.addToggle((toggle) =>
-				toggle
-					.setValue(this.plugin.settings.pushEnabled)
-					.setDisabled(true)
-					.onChange(async (value) => {
-						this.plugin.settings.pushEnabled = value;
-						await this.plugin.saveSettings();
-					}),
-			);
-
-		new Setting(containerEl)
 			.setName('Periodic sync interval (minutes)')
 			.setDesc('Set to 0 to disable automatic background syncing.')
 			.addText((text) =>
@@ -138,6 +131,187 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 						await this.plugin.saveSettings();
 					}),
 			);
+
+		new Setting(containerEl)
+			.setName('Anchor frontmatter property')
+			.setDesc('Frontmatter property used to link notes to OpenProject work package IDs.')
+			.addText((text) =>
+				text
+					.setPlaceholder('openproject_id')
+					.setValue(this.plugin.settings.anchorProperty)
+					.onChange(async (value) => {
+						this.plugin.settings.anchorProperty = value.trim() || 'openproject_id';
+						await this.plugin.saveSettings();
+					}),
+			);
+	}
+
+	private renderMappingsSection(containerEl: HTMLElement): void {
+		const headingSetting = new Setting(containerEl)
+			.setName('Attribute mapping')
+			.setHeading()
+			.setDesc(
+				'Configure how OpenProject work package attributes map to note frontmatter properties.',
+			);
+
+		headingSetting
+			.addButton((btn) =>
+				btn.setButtonText('+ Add rule').onClick(async () => {
+					this.plugin.settings.mappings.push({
+						id: `rule-${Date.now()}`,
+						opAttribute: '' as OpenProjectAttributeKey,
+						frontmatterKey: '',
+						direction: 'pull_only',
+						transform: 'passthrough',
+					});
+					await this.plugin.saveSettings();
+					this.display();
+				}),
+			)
+			.addButton((btn) =>
+				btn.setButtonText('Reset to defaults').onClick(async () => {
+					this.plugin.settings.mappings = [...DEFAULT_MAPPINGS];
+					await this.plugin.saveSettings();
+					this.display();
+				}),
+			);
+
+		for (const rule of this.plugin.settings.mappings) {
+			this.renderMappingRow(containerEl, rule);
+		}
+	}
+
+	private renderMappingRow(
+		containerEl: HTMLElement,
+		rule: AttributeMappingRule,
+	): void {
+		const row = new Setting(containerEl).setClass('openproject-mapping-row');
+
+		const opAttributes: OpenProjectAttributeKey[] = [
+			'subject',
+			'status',
+			'type',
+			'priority',
+			'project',
+			'category',
+			'assignee',
+			'startDate',
+			'dueDate',
+			'estimatedTime',
+			'spentTime',
+			'percentageDone',
+			'author',
+			'version',
+			'createdAt',
+			'updatedAt',
+			'url',
+			'id',
+		];
+
+		row.addDropdown((dropdown) => {
+			for (const attr of opAttributes) {
+				dropdown.addOption(attr, attr);
+			}
+			dropdown.setValue(rule.opAttribute).onChange(async (val) => {
+				rule.opAttribute = val as OpenProjectAttributeKey;
+				await this.plugin.saveSettings();
+			});
+		});
+
+		row.addText((text) =>
+			text
+				.setPlaceholder('frontmatter key')
+				.setValue(rule.frontmatterKey)
+				.onChange(async (val) => {
+					rule.frontmatterKey = val.trim();
+					await this.plugin.saveSettings();
+				}),
+		);
+
+		row.addDropdown((dropdown) => {
+			dropdown
+				.addOption('passthrough', 'As-is')
+				.addOption('date', 'Date (YYYY-MM-DD)')
+				.addOption('datetime', 'Date & Time (ISO)')
+				.addOption('transition_datetime', 'Transition Date & Time')
+				.addOption('duration_hours', 'Duration in hours')
+				.addOption('boolean_status', 'Is closed (boolean)')
+				.addOption('map', 'Custom value map')
+				.setValue(rule.transform)
+				.onChange(async (val) => {
+					rule.transform = val as ValueTransformType;
+					await this.plugin.saveSettings();
+					this.display();
+				});
+		});
+
+		row.addExtraButton((btn) =>
+			btn
+				.setIcon('trash')
+				.setTooltip('Delete mapping')
+				.onClick(async () => {
+					this.plugin.settings.mappings =
+						this.plugin.settings.mappings.filter((m) => m.id !== rule.id);
+					await this.plugin.saveSettings();
+					this.display();
+				}),
+		);
+
+		if (rule.transform === 'transition_datetime') {
+			const tcContainer = containerEl.createDiv({
+				cls: 'openproject-value-map',
+			});
+			new Setting(tcContainer)
+				.setName('Trigger values')
+				.setDesc(
+					'Write the timestamp when the selected attribute equals any of these values (OR logic, case-insensitive). ' +
+					'Enter comma-separated values, e.g. "Closed, Rejected".',
+				)
+				.addText((text) => {
+					const currentValues = (rule.triggerValues ?? []).join(', ');
+					text
+						.setPlaceholder('e.g. Closed, Rejected')
+						.setValue(currentValues)
+						.onChange(async (val) => {
+							rule.triggerValues = val
+								.split(',')
+								.map((v) => v.trim())
+								.filter((v) => v.length > 0);
+							await this.plugin.saveSettings();
+						});
+				});
+		}
+
+		if (rule.transform === 'map') {
+			const mapContainer = containerEl.createDiv({
+				cls: 'openproject-value-map',
+			});
+			new Setting(mapContainer)
+				.setName('Value mapping table (JSON)')
+				.setDesc('Format: {"OpenProject Value": "Note Value"}')
+				.addTextArea((area) =>
+					area
+						.setPlaceholder('{"In progress": "doing"}')
+						.setValue(
+							rule.valueMap ? JSON.stringify(rule.valueMap, null, 2) : '',
+						)
+						.onChange(async (val) => {
+							try {
+								const parsed: unknown = val.trim() ? JSON.parse(val) : {};
+								if (
+									parsed &&
+									typeof parsed === 'object' &&
+									!Array.isArray(parsed)
+								) {
+									rule.valueMap = parsed as Record<string, string>;
+									await this.plugin.saveSettings();
+								}
+							} catch {
+								// invalid json while typing; ignore
+							}
+						}),
+				);
+		}
 	}
 
 	private renderFiltersSection(containerEl: HTMLElement): void {
@@ -177,38 +351,37 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 	): void {
 		const cardEl = containerEl.createDiv({ cls: 'openproject-filter-card' });
 
-		new Setting(cardEl)
-			.setName('Filter')
-			.addText((text) =>
-				text
-					.setPlaceholder('Filter name')
-					.setValue(filter.name)
-					.onChange(async (value) => {
-						filter.name = value;
-						await this.plugin.saveSettings();
-					}),
-			)
-			.addToggle((toggle) =>
-				toggle
-					.setTooltip('Enable or disable this filter')
-					.setValue(filter.enabled)
-					.onChange(async (value) => {
-						filter.enabled = value;
-						await this.plugin.saveSettings();
-						this.display();
-					}),
-			)
-			.addExtraButton((button) =>
-				button
-					.setIcon('trash')
-					.setTooltip('Delete filter')
-					.onClick(async () => {
-						this.plugin.settings.filters =
-							this.plugin.settings.filters.filter((f) => f.id !== filter.id);
-						await this.plugin.saveSettings();
-						this.display();
-					}),
+		const headerSetting = new Setting(cardEl)
+			.setHeading()
+			.setName(filter.name.trim() || 'Untitled filter')
+			.setDesc(
+				filter.enabled
+					? `Syncing to "${filter.targetFolder || '(no folder)'}"`
+					: 'Filter is disabled',
 			);
+
+		headerSetting.addToggle((toggle) =>
+			toggle
+				.setTooltip('Enable or disable this filter')
+				.setValue(filter.enabled)
+				.onChange(async (value) => {
+					filter.enabled = value;
+					await this.plugin.saveSettings();
+					this.display();
+				}),
+		);
+
+		headerSetting.addExtraButton((button) =>
+			button
+				.setIcon('trash')
+				.setTooltip('Delete filter')
+				.onClick(async () => {
+					this.plugin.settings.filters =
+						this.plugin.settings.filters.filter((f) => f.id !== filter.id);
+					await this.plugin.saveSettings();
+					this.display();
+				}),
+		);
 
 		if (folderIssue) {
 			cardEl.createDiv({
@@ -216,6 +389,20 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 				text: folderIssue,
 			});
 		}
+
+		new Setting(cardEl)
+			.setName('Filter name')
+			.setDesc('Descriptive label for this filter configuration.')
+			.addText((text) =>
+				text
+					.setPlaceholder('e.g. Assigned to me, Project Bugs')
+					.setValue(filter.name)
+					.onChange(async (value) => {
+						filter.name = value;
+						await this.plugin.saveSettings();
+						headerSetting.setName(value.trim() || 'Untitled filter');
+					}),
+			);
 
 		new Setting(cardEl)
 			.setName('Target folder')
@@ -227,6 +414,11 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 					.onChange(async (value) => {
 						filter.targetFolder = value;
 						await this.plugin.saveSettings();
+						headerSetting.setDesc(
+							filter.enabled
+								? `Syncing to "${value.trim() || '(no folder)'}"`
+								: 'Filter is disabled',
+						);
 					}),
 			);
 

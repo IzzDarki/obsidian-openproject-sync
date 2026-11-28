@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
 	createDefaultFilter,
+	DEFAULT_MAPPINGS,
 	EMPTY_METADATA_CACHE,
 	getCategoriesForProjects,
 	getTypesForProjects,
@@ -99,5 +100,16 @@ void describe('project-scoped options', () => {
 			getCategoriesForProjects(cache, [200]).map((c) => c.id),
 			[11],
 		);
+	});
+
+	void it('has solid out-of-the-box default mappings', () => {
+		assert.ok(DEFAULT_MAPPINGS.length > 0);
+		const keys = DEFAULT_MAPPINGS.map((m) => m.opAttribute);
+		assert.ok(keys.includes('subject'));
+		assert.ok(keys.includes('status'));
+		assert.ok(keys.includes('startDate'));
+		assert.ok(keys.includes('dueDate'));
+		assert.ok(keys.includes('project'));
+		assert.ok(keys.includes('url'));
 	});
 });

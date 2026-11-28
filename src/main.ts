@@ -41,6 +41,9 @@ export default class OpenProjectSyncPlugin extends Plugin {
 		if (!Array.isArray(this.settings.filters)) {
 			this.settings.filters = [...DEFAULT_SETTINGS.filters];
 		}
+		if (!Array.isArray(this.settings.mappings)) {
+			this.settings.mappings = [...DEFAULT_SETTINGS.mappings];
+		}
 	}
 
 	async saveSettings(): Promise<void> {
