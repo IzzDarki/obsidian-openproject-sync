@@ -196,28 +196,45 @@ export class OpenProjectClient {
 		const priorities = prioritiesRes.value as OpenProjectPriority[];
 
 		const categoriesById = new Map<number, OpenProjectCategory>();
+		const projectTypeIds: Record<number, number[]> = {};
 		const activeProjects = projects.filter((p) => p.active !== false);
 
 		for (const project of activeProjects) {
-			const categoryRes = await this.fetchAllPages<OpenProjectCategory>(
-				`/api/v3/projects/${project.id}/categories`,
-			);
+			const [categoryRes, projectTypesRes] = await Promise.all([
+				this.fetchAllPages<OpenProjectCategory>(
+					`/api/v3/projects/${project.id}/categories`,
+				),
+				this.fetchAllPages<OpenProjectType>(
+					`/api/v3/projects/${project.id}/types`,
+				),
+			]);
+
 			if (categoryRes.isFailure()) {
 				const err = categoryRes.value as OpenProjectApiError;
-				if (err.status === 403 || err.status === 404) {
-					continue;
+				if (err.status !== 403 && err.status !== 404) {
+					return failure(err);
 				}
-				return failure(err);
+			} else {
+				for (const category of categoryRes.value as OpenProjectCategory[]) {
+					if (!categoriesById.has(category.id)) {
+						categoriesById.set(category.id, {
+							...category,
+							projectId: project.id,
+							projectName: project.name,
+						});
+					}
+				}
 			}
 
-			for (const category of categoryRes.value as OpenProjectCategory[]) {
-				if (!categoriesById.has(category.id)) {
-					categoriesById.set(category.id, {
-						...category,
-						projectId: project.id,
-						projectName: project.name,
-					});
+			if (projectTypesRes.isFailure()) {
+				const err = projectTypesRes.value as OpenProjectApiError;
+				if (err.status !== 403 && err.status !== 404) {
+					return failure(err);
 				}
+			} else {
+				projectTypeIds[project.id] = (
+					projectTypesRes.value as OpenProjectType[]
+				).map((t) => t.id);
 			}
 		}
 
@@ -229,6 +246,7 @@ export class OpenProjectClient {
 			statuses,
 			priorities,
 			categories: Array.from(categoriesById.values()),
+			projectTypeIds,
 		});
 	}
 

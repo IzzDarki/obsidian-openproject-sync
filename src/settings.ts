@@ -1,6 +1,8 @@
 import {
 	FilterFolderIssue,
+	OpenProjectCategory,
 	OpenProjectMetadataCache,
+	OpenProjectType,
 	SyncFilterRule,
 } from './types';
 
@@ -25,6 +27,7 @@ export const EMPTY_METADATA_CACHE: OpenProjectMetadataCache = {
 	statuses: [],
 	priorities: [],
 	categories: [],
+	projectTypeIds: {},
 };
 
 export function createDefaultFilter(index = 1): SyncFilterRule {
@@ -127,4 +130,47 @@ export function validateFilterFolders(
 	}
 
 	return issues;
+}
+
+/**
+ * Returns types relevant to the selected project IDs (or all types when none are selected).
+ */
+export function getTypesForProjects(
+	cache: OpenProjectMetadataCache,
+	projectIds: number[],
+): OpenProjectType[] {
+	if (projectIds.length === 0 || !cache.projectTypeIds) {
+		return cache.types;
+	}
+	const allowedTypeIds = new Set<number>();
+	let hasMappingForAnySelected = false;
+	for (const projectId of projectIds) {
+		const ids = cache.projectTypeIds[projectId];
+		if (ids) {
+			hasMappingForAnySelected = true;
+			for (const id of ids) {
+				allowedTypeIds.add(id);
+			}
+		}
+	}
+	if (!hasMappingForAnySelected) {
+		return cache.types;
+	}
+	return cache.types.filter((t) => allowedTypeIds.has(t.id));
+}
+
+/**
+ * Returns categories relevant to the selected project IDs (or all categories when none are selected).
+ */
+export function getCategoriesForProjects(
+	cache: OpenProjectMetadataCache,
+	projectIds: number[],
+): OpenProjectCategory[] {
+	if (projectIds.length === 0) {
+		return cache.categories;
+	}
+	const selected = new Set(projectIds);
+	return cache.categories.filter(
+		(c) => c.projectId !== undefined && selected.has(c.projectId),
+	);
 }

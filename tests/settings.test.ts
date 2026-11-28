@@ -2,6 +2,9 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
 	createDefaultFilter,
+	EMPTY_METADATA_CACHE,
+	getCategoriesForProjects,
+	getTypesForProjects,
 	normalizeFolderPath,
 	validateFilterFolders,
 } from '../src/settings';
@@ -61,5 +64,40 @@ void describe('validateFilterFolders', () => {
 		f2.targetFolder = 'OpenProject/Assigned';
 
 		assert.deepEqual(validateFilterFolders([f1, f2]), []);
+	});
+});
+
+void describe('project-scoped options', () => {
+	const cache = {
+		...EMPTY_METADATA_CACHE,
+		types: [
+			{ id: 1, name: 'Task' },
+			{ id: 2, name: 'Bug' },
+			{ id: 3, name: 'Epic' },
+		],
+		categories: [
+			{ id: 10, name: 'Backend', projectId: 100, projectName: 'Alpha' },
+			{ id: 11, name: 'Frontend', projectId: 200, projectName: 'Beta' },
+		],
+		projectTypeIds: {
+			100: [1, 2],
+			200: [3],
+		},
+	};
+
+	void it('returns all types and categories when no projects are selected', () => {
+		assert.equal(getTypesForProjects(cache, []).length, 3);
+		assert.equal(getCategoriesForProjects(cache, []).length, 2);
+	});
+
+	void it('filters types and categories to the selected project(s)', () => {
+		assert.deepEqual(
+			getTypesForProjects(cache, [100]).map((t) => t.id),
+			[1, 2],
+		);
+		assert.deepEqual(
+			getCategoriesForProjects(cache, [200]).map((c) => c.id),
+			[11],
+		);
 	});
 });

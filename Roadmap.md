@@ -34,13 +34,13 @@ This roadmap outlines the architecture, design principles, and phased milestones
 ### Milestone 1 — Foundation, Auth & Filter Scoping (`v0.1.0`)
 **Goal:** Establish plugin scaffolding, secure OpenProject connection, and metadata discovery.
 
-- [ ] Update `manifest.json` (`id: "openproject-sync"`, `minAppVersion: "1.11.4"`, `isDesktopOnly: false`) and clean up starter template code in `src/main.ts`.
-- [ ] Implement `OpenProjectClient` (`src/api/openproject-client.ts`) using `requestUrl` and `app.secretStorage.getSecret(...)`:
+- [x] Update `manifest.json` (`id: "openproject-sync"`, `minAppVersion: "1.11.4"`, `isDesktopOnly: false`) and clean up starter template code in `src/main.ts`.
+- [x] Implement `OpenProjectClient` (`src/api/openproject-client.ts`) using `requestUrl` and `app.secretStorage.getSecret(...)`:
   - `GET /api/v3/users/me` for connection testing.
   - Paginated `GET /api/v3/work_packages` (`pageSize=100`, `offset=1..N`) with URL-encoded JSON `filters`.
   - Metadata discovery endpoints (`/projects`, `/types`, `/statuses`, `/priorities`, `/projects/{id}/categories`) to power settings UI dropdowns.
-- [ ] Build Settings UI connection section with `SecretComponent` for the API token and a **Test connection & refresh metadata** button.
-- [ ] Define multi-filter configuration model:
+- [x] Build Settings UI connection section with `SecretComponent` for the API token and a **Test connection & refresh metadata** button.
+- [x] Define multi-filter configuration model:
   - Per-filter target vault folder (with validation against duplicate/overlapping folders).
   - Filter criteria: assigned to me (`assignee = me`), status scope (`open`, `closed`, `all`, or specific statuses), projects, types, categories, and optional raw API v3 JSON filter override.
 

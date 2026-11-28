@@ -1,6 +1,11 @@
 import { App, Notice, PluginSettingTab, SecretComponent, Setting } from 'obsidian';
 import type OpenProjectSyncPlugin from '../main';
-import { createDefaultFilter, validateFilterFolders } from '../settings';
+import {
+	createDefaultFilter,
+	getCategoriesForProjects,
+	getTypesForProjects,
+	validateFilterFolders,
+} from '../settings';
 import { FilterStatusScope, SyncFilterRule } from '../types';
 
 export class OpenProjectSettingTab extends PluginSettingTab {
@@ -173,8 +178,16 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		const cardEl = containerEl.createDiv({ cls: 'openproject-filter-card' });
 
 		new Setting(cardEl)
-			.setName(filter.name || 'Unnamed filter')
-			.setDesc(`Target folder: ${filter.targetFolder || '(not set)'}`)
+			.setName('Filter')
+			.addText((text) =>
+				text
+					.setPlaceholder('Filter name')
+					.setValue(filter.name)
+					.onChange(async (value) => {
+						filter.name = value;
+						await this.plugin.saveSettings();
+					}),
+			)
 			.addToggle((toggle) =>
 				toggle
 					.setTooltip('Enable or disable this filter')
@@ -204,13 +217,6 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 			});
 		}
 
-		new Setting(cardEl).setName('Filter name').addText((text) =>
-			text.setValue(filter.name).onChange(async (value) => {
-				filter.name = value;
-				await this.plugin.saveSettings();
-			}),
-		);
-
 		new Setting(cardEl)
 			.setName('Target folder')
 			.setDesc('Vault folder where notes for this filter are stored.')
@@ -223,6 +229,35 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 						await this.plugin.saveSettings();
 					}),
 			);
+
+		const cache = this.plugin.settings.cachedMetadata;
+
+		this.renderIdMultiSelect(
+			cardEl,
+			'Projects',
+			cache.projects.map((p) => ({ id: p.id, label: p.name })),
+			filter.projectIds,
+			() => {
+				if (filter.projectIds.length > 0) {
+					const validTypeIds = new Set(
+						getTypesForProjects(cache, filter.projectIds).map((t) => t.id),
+					);
+					filter.typeIds = filter.typeIds.filter((id) => validTypeIds.has(id));
+
+					const validCategoryIds = new Set(
+						getCategoriesForProjects(cache, filter.projectIds).map(
+							(c) => c.id,
+						),
+					);
+					filter.categoryIds = filter.categoryIds.filter((id) =>
+						validCategoryIds.has(id),
+					);
+				}
+				void this.plugin.saveSettings().then(() => {
+					this.display();
+				});
+			},
+		);
 
 		new Setting(cardEl)
 			.setName('Assigned to me')
@@ -250,8 +285,6 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 					}),
 			);
 
-		const cache = this.plugin.settings.cachedMetadata;
-
 		if (filter.statusScope === 'custom') {
 			this.renderIdMultiSelect(
 				cardEl,
@@ -261,26 +294,27 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 			);
 		}
 
-		this.renderIdMultiSelect(
-			cardEl,
-			'Projects',
-			cache.projects.map((p) => ({ id: p.id, label: p.name })),
-			filter.projectIds,
-		);
-
+		const relevantTypes = getTypesForProjects(cache, filter.projectIds);
 		this.renderIdMultiSelect(
 			cardEl,
 			'Types',
-			cache.types.map((t) => ({ id: t.id, label: t.name })),
+			relevantTypes.map((t) => ({ id: t.id, label: t.name })),
 			filter.typeIds,
 		);
 
+		const relevantCategories = getCategoriesForProjects(
+			cache,
+			filter.projectIds,
+		);
 		this.renderIdMultiSelect(
 			cardEl,
 			'Categories',
-			cache.categories.map((c) => ({
+			relevantCategories.map((c) => ({
 				id: c.id,
-				label: c.projectName ? `${c.name} (${c.projectName})` : c.name,
+				label:
+					filter.projectIds.length !== 1 && c.projectName
+						? `${c.name} (${c.projectName})`
+						: c.name,
 			})),
 			filter.categoryIds,
 		);
@@ -306,12 +340,15 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		label: string,
 		options: Array<{ id: number; label: string }>,
 		selectedIds: number[],
+		onChanged?: () => void,
 	): void {
 		const setting = new Setting(containerEl).setName(label);
 
 		if (options.length === 0) {
 			setting.setDesc(
-				'Run "Test & refresh" above to load available options from OpenProject.',
+				this.plugin.settings.cachedMetadata.lastFetchedAt
+					? 'No options available for the selected project(s).'
+					: 'Run "Test & refresh" above to load available options from OpenProject.',
 			);
 			return;
 		}
@@ -319,35 +356,71 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		setting.setDesc(
 			selectedIds.length === 0
 				? 'All (no restriction)'
-				: `${selectedIds.length} selected`,
+				: `${selectedIds.length} of ${options.length} selected`,
 		);
 
-		const listEl = containerEl.createDiv({ cls: 'openproject-multi-select' });
-		for (const option of options) {
-			const itemLabel = listEl.createEl('label', {
-				cls: 'openproject-multi-select-item',
-			});
-			const checkbox = itemLabel.createEl('input', { type: 'checkbox' });
-			checkbox.checked = selectedIds.includes(option.id);
-			checkbox.addEventListener('change', () => {
-				if (checkbox.checked) {
-					if (!selectedIds.includes(option.id)) {
-						selectedIds.push(option.id);
-					}
-				} else {
-					const idx = selectedIds.indexOf(option.id);
-					if (idx !== -1) {
-						selectedIds.splice(idx, 1);
+		const unselected = options.filter((opt) => !selectedIds.includes(opt.id));
+
+		setting.addDropdown((dropdown) => {
+			dropdown.addOption('', '+ Add...');
+			for (const opt of unselected) {
+				dropdown.addOption(String(opt.id), opt.label);
+			}
+			dropdown.onChange((val) => {
+				if (!val) return;
+				const id = Number.parseInt(val, 10);
+				if (!selectedIds.includes(id)) {
+					selectedIds.push(id);
+					if (onChanged) {
+						onChanged();
+					} else {
+						void this.plugin.saveSettings().then(() => this.display());
 					}
 				}
-				setting.setDesc(
-					selectedIds.length === 0
-						? 'All (no restriction)'
-						: `${selectedIds.length} selected`,
-				);
-				void this.plugin.saveSettings();
 			});
-			itemLabel.createSpan({ text: option.label });
+		});
+
+		if (selectedIds.length > 0) {
+			setting.addExtraButton((btn) => {
+				btn.setIcon('x')
+					.setTooltip('Clear all')
+					.onClick(() => {
+						selectedIds.length = 0;
+						if (onChanged) {
+							onChanged();
+						} else {
+							void this.plugin.saveSettings().then(() => this.display());
+						}
+					});
+			});
+
+			const pillsContainer = containerEl.createDiv({
+				cls: 'openproject-pill-list',
+			});
+
+			const optionMap = new Map(options.map((opt) => [opt.id, opt.label]));
+			for (const id of selectedIds) {
+				const optLabel = optionMap.get(id) ?? `ID ${id}`;
+				const pill = pillsContainer.createSpan({ cls: 'openproject-pill' });
+				pill.createSpan({ text: optLabel });
+				const removeBtn = pill.createSpan({
+					cls: 'openproject-pill-remove',
+					text: '×',
+				});
+				removeBtn.addEventListener('click', () => {
+					const idx = selectedIds.indexOf(id);
+					if (idx !== -1) {
+						selectedIds.splice(idx, 1);
+						if (onChanged) {
+							onChanged();
+						} else {
+							void this.plugin
+								.saveSettings()
+								.then(() => this.display());
+						}
+					}
+				});
+			}
 		}
 	}
 }
