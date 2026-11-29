@@ -24,6 +24,8 @@ export class NoteStore {
 	 * other frontmatter properties are left alone. Notes absent from the result
 	 * set are moved to Obsidian Trash after all returned work packages are
 	 * successfully applied, so a failed update cannot trigger a partial prune.
+	 * Existing files that block a target filename are preserved even if their
+	 * anchor is not in this result set.
 	 *
 	 * @param filterGroup Group whose folder owns these notes.
 	 * @param workPackages Complete, paginated result for this filter.
@@ -51,7 +53,9 @@ export class NoteStore {
 		const currentFiles = this.app.vault
 			.getMarkdownFiles()
 			.filter((file) => file.path.startsWith(`${folder}/`));
+		const filesByPath = new Map(currentFiles.map((file) => [file.path, file]));
 		const filesById = new Map<number, TFile>();
+		const protectedFiles = new Set<TFile>();
 		for (const file of currentFiles) {
 			const frontmatter = this.app.metadataCache.getFileCache(file)?.frontmatter;
 			const id = readWorkPackageId(frontmatter?.[settings.anchorProperty]);
@@ -95,19 +99,24 @@ export class NoteStore {
 			// A user mapping must not be able to replace the identity anchor.
 			mapped[settings.anchorProperty] = workPackage.id;
 			const body = descriptionToMarkdown(workPackage);
-			const targetPath = await this.getTargetPath(
+			const target = await this.getTargetPath(
 				folder,
 				renderFilename(settings.filenameTemplate, workPackage),
 				workPackage.id,
 				file,
 			);
+			for (const collisionPath of target.collisionPaths) {
+				const collisionFile = filesByPath.get(collisionPath);
+				// A stale anchor must not make a filename collision destructive.
+				if (collisionFile) protectedFiles.add(collisionFile);
+			}
 
 			let note = file;
 			if (!note) {
-				note = await this.app.vault.create(targetPath, body);
+				note = await this.app.vault.create(target.path, body);
 				counts.created++;
-			} else if (note.path !== targetPath) {
-				await this.app.vault.rename(note, targetPath);
+			} else if (note.path !== target.path) {
+				await this.app.vault.rename(note, target.path);
 				counts.renamed++;
 			}
 
@@ -127,7 +136,7 @@ export class NoteStore {
 
 		// Prune last: any failed create, rename, or update exits before deletion.
 		for (const [id, file] of filesById) {
-			if (!seenIds.has(id)) {
+			if (!seenIds.has(id) && !protectedFiles.has(file)) {
 				await this.app.fileManager.trashFile(file);
 				counts.pruned++;
 			}
@@ -160,20 +169,28 @@ export class NoteStore {
 		filename: string,
 		id: number,
 		currentFile?: TFile,
-	): Promise<string> {
+	): Promise<{ path: string; collisionPaths: string[] }> {
 		const base = sanitizeFilename(filename) || `Work package ${id}`;
 		const preferred = `${folder}/${base}.md`;
 		const existing = this.app.vault.getAbstractFileByPath(preferred);
 		// Keep an existing note in place when possible; never overwrite another file.
-		if (!existing || (currentFile && existing === currentFile)) return preferred;
+		if (!existing || (currentFile && existing === currentFile)) {
+			return { path: preferred, collisionPaths: [] };
+		}
 
+		const collisionPaths = [existing.path];
 		const withId = `${folder}/${base} (${id}).md`;
 		const idCollision = this.app.vault.getAbstractFileByPath(withId);
-		if (!idCollision || (currentFile && idCollision === currentFile)) return withId;
+		if (!idCollision || (currentFile && idCollision === currentFile)) {
+			return { path: withId, collisionPaths };
+		}
+		collisionPaths.push(idCollision.path);
 
 		for (let suffix = 2; ; suffix++) {
 			const candidate = `${folder}/${base} (${id}) ${suffix}.md`;
-			if (!this.app.vault.getAbstractFileByPath(candidate)) return candidate;
+			if (!this.app.vault.getAbstractFileByPath(candidate)) {
+				return { path: candidate, collisionPaths };
+			}
 		}
 	}
 

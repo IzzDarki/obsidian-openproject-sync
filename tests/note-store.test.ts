@@ -262,4 +262,65 @@ void describe('NoteStore', () => {
 		assert.equal(fake.trashed.length, 1);
 		assert.ok(fake.files.has(userFile.path));
 	});
+
+	void it('does not prune a non-matching file without the OpenProject anchor', async () => {
+		const fake = createFakeApp();
+		const userFile = Object.assign(
+			new TFile('OpenProject/Assigned/reference.md'),
+			{ content: 'Keep this file' },
+		);
+		fake.files.set(userFile.path, userFile);
+		fake.frontmatter.set(userFile, { Title: 'Reference' });
+
+		const counts = await new NoteStore(fake.app).reconcile(
+			makeFilterGroup(),
+			[],
+			makeSettings(),
+		);
+
+		assert.deepEqual(counts, { created: 0, updated: 0, renamed: 0, pruned: 0 });
+		assert.equal(fake.trashed.length, 0);
+		assert.equal(fake.files.get(userFile.path)?.content, 'Keep this file');
+	});
+
+	void it('uses a different name and leaves colliding files unchanged', async () => {
+		const fake = createFakeApp();
+		const unanchoredFile = Object.assign(
+			new TFile('OpenProject/Assigned/42 - Fix login.md'),
+			{ content: 'Unanchored user content' },
+		);
+		const differentlyAnchoredFile = Object.assign(
+			new TFile('OpenProject/Assigned/43 - Existing title.md'),
+			{ content: 'Content for another work package' },
+		);
+		fake.files.set(unanchoredFile.path, unanchoredFile);
+		fake.files.set(differentlyAnchoredFile.path, differentlyAnchoredFile);
+		fake.frontmatter.set(unanchoredFile, { Title: 'User note' });
+		fake.frontmatter.set(differentlyAnchoredFile, {
+			openproject_id: 900,
+			Title: 'Another work package',
+		});
+
+		await new NoteStore(fake.app).reconcile(
+			makeFilterGroup(),
+			[makeWorkPackage(42, 'Fix login'), makeWorkPackage(43, 'Existing title')],
+			makeSettings(),
+		);
+
+		assert.equal(unanchoredFile.content, 'Unanchored user content');
+		assert.deepEqual(fake.frontmatter.get(unanchoredFile), { Title: 'User note' });
+		assert.equal(
+			differentlyAnchoredFile.content,
+			'Content for another work package',
+		);
+		assert.deepEqual(fake.frontmatter.get(differentlyAnchoredFile), {
+			openproject_id: 900,
+			Title: 'Another work package',
+		});
+		assert.ok(fake.files.has('OpenProject/Assigned/42 - Fix login (42).md'));
+		assert.ok(
+			fake.files.has('OpenProject/Assigned/43 - Existing title (43).md'),
+		);
+		assert.deepEqual(fake.trashed, []);
+	});
 });
