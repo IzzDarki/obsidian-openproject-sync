@@ -6,7 +6,7 @@ import {
 	OpenProjectApiError,
 	OpenProjectClient,
 } from '../src/api/openproject-client';
-import { createDefaultFilter } from '../src/settings';
+import { createDefaultFilterRule } from '../src/settings';
 
 void describe('normalizeBaseUrl', () => {
 	void it('removes trailing slashes and whitespace', () => {
@@ -19,7 +19,7 @@ void describe('normalizeBaseUrl', () => {
 
 void describe('buildWorkPackageFilters', () => {
 	void it('builds assignee, status, project, type, and category filters', () => {
-		const filter = createDefaultFilter(1);
+		const filter = createDefaultFilterRule(1);
 		filter.assignedToMe = true;
 		filter.statusScope = 'open';
 		filter.projectIds = [10];
@@ -38,7 +38,7 @@ void describe('buildWorkPackageFilters', () => {
 	});
 
 	void it('supports custom status IDs and custom JSON filters', () => {
-		const filter = createDefaultFilter(1);
+		const filter = createDefaultFilterRule(1);
 		filter.assignedToMe = false;
 		filter.statusScope = 'custom';
 		filter.statusIds = [7, 12];
@@ -53,7 +53,7 @@ void describe('buildWorkPackageFilters', () => {
 	});
 
 	void it('returns failure Result with OpenProjectApiError on invalid custom JSON', () => {
-		const filter = createDefaultFilter(1);
+		const filter = createDefaultFilterRule(1);
 		filter.customFiltersJson = '{bad json';
 		const result = buildWorkPackageFilters(filter);
 		assert.ok(result.isFailure());
@@ -61,7 +61,7 @@ void describe('buildWorkPackageFilters', () => {
 	});
 
 	void it('requires exactly one project when a category filter is selected', () => {
-		const filter = createDefaultFilter(1);
+		const filter = createDefaultFilterRule(1);
 		filter.categoryIds = [5];
 
 		const noProjectResult = buildWorkPackageFilters(filter);
@@ -83,7 +83,7 @@ void describe('buildWorkPackageFilters', () => {
 	});
 
 	void it('requires one project for category filters in custom JSON', () => {
-		const filter = createDefaultFilter(1);
+		const filter = createDefaultFilterRule(1);
 		filter.customFiltersJson =
 			'[{"category":{"operator":"=","values":["5"]}}]';
 
@@ -317,7 +317,7 @@ void describe('OpenProjectClient', () => {
 			},
 		});
 
-		const filter = createDefaultFilter(1);
+		const filter = createDefaultFilterRule(1);
 		filter.assignedToMe = true;
 		filter.statusScope = 'all';
 
@@ -369,7 +369,7 @@ void describe('OpenProjectClient', () => {
 				};
 			},
 		});
-		const filter = createDefaultFilter(2);
+		const filter = createDefaultFilterRule(2);
 		filter.assignedToMe = false;
 		filter.statusScope = 'all';
 
@@ -411,7 +411,7 @@ void describe('OpenProjectClient', () => {
 				};
 			},
 		});
-		const filter = createDefaultFilter(2);
+		const filter = createDefaultFilterRule(2);
 		filter.assignedToMe = false;
 		filter.statusScope = 'all';
 
@@ -455,7 +455,7 @@ void describe('OpenProjectClient', () => {
 				};
 			},
 		});
-		const filter = createDefaultFilter(2);
+		const filter = createDefaultFilterRule(2);
 		filter.assignedToMe = false;
 		filter.statusScope = 'all';
 
@@ -487,7 +487,7 @@ void describe('OpenProjectClient', () => {
 				};
 			},
 		});
-		const filter = createDefaultFilter(1);
+		const filter = createDefaultFilterRule(1);
 		filter.projectIds = [11];
 		filter.categoryIds = [5];
 		filter.statusScope = 'all';
@@ -521,7 +521,7 @@ void describe('OpenProjectClient', () => {
 				};
 			},
 		});
-		const filter = createDefaultFilter(1);
+		const filter = createDefaultFilterRule(1);
 		filter.assignedToMe = false;
 		filter.statusScope = 'all';
 
@@ -552,7 +552,7 @@ void describe('OpenProjectClient', () => {
 				};
 			},
 		});
-		const filter = createDefaultFilter(1);
+		const filter = createDefaultFilterRule(1);
 		filter.projectIds = [11];
 		filter.customFiltersJson =
 			'[{"category":{"operator":"=","values":["5"]}}]';

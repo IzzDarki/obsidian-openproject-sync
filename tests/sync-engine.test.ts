@@ -6,20 +6,15 @@ import { SyncEngine } from '../src/sync/sync-engine';
 import {
 	OpenProjectWorkPackage,
 	SyncCounts,
+	SyncFilterGroup,
 	SyncFilterRule,
 } from '../src/types';
 import { failure, success } from '../src/util/result';
 
-function makeFilter(
-	id: string,
-	targetFolder: string,
-	enabled = true,
-): SyncFilterRule {
+function makeRule(id: string): SyncFilterRule {
 	return {
 		id,
-		name: `Filter ${id}`,
-		enabled,
-		targetFolder,
+		name: `Alternative ${id}`,
 		assignedToMe: false,
 		statusScope: 'all',
 		statusIds: [],
@@ -27,6 +22,21 @@ function makeFilter(
 		typeIds: [],
 		categoryIds: [],
 		customFiltersJson: '',
+	};
+}
+
+function makeGroup(
+	id: string,
+	targetFolder: string,
+	alternatives = [makeRule(id)],
+	enabled = true,
+): SyncFilterGroup {
+	return {
+		id,
+		name: `Group ${id}`,
+		enabled,
+		targetFolder,
+		alternatives,
 	};
 }
 
@@ -39,8 +49,8 @@ function makePackage(id: number): OpenProjectWorkPackage {
 	};
 }
 
-function makeSettings(filters: SyncFilterRule[]) {
-	return { ...DEFAULT_SETTINGS, filters };
+function makeSettings(filterGroups: SyncFilterGroup[]) {
+	return { ...DEFAULT_SETTINGS, filterGroups };
 }
 
 const oneCreated: SyncCounts = {
@@ -51,27 +61,40 @@ const oneCreated: SyncCounts = {
 };
 
 void describe('SyncEngine', () => {
-	void it('syncs enabled filters and continues after a filter API error', async () => {
-		const filters = [
-			makeFilter('one', 'OpenProject/One'),
-			makeFilter('two', 'OpenProject/Two'),
+	void it('unions OR alternatives and continues after a different group API error', async () => {
+		const groups = [
+			makeGroup('union', 'OpenProject/Union', [
+				makeRule('one'),
+				makeRule('two'),
+			]),
+			makeGroup('failed', 'OpenProject/Failed', [makeRule('three')]),
 		];
-		const settings = makeSettings(filters);
+		const settings = makeSettings(groups);
 		const fetched: string[] = [];
 		const reconciled: number[][] = [];
 		const engine = new SyncEngine(
 			{
 				fetchWorkPackages: async (filter) => {
 					fetched.push(filter.id);
-					return filter.id === 'one'
-						? success<OpenProjectWorkPackage[], OpenProjectApiError>([makePackage(1)])
-						: failure<OpenProjectWorkPackage[], OpenProjectApiError>(
-								new OpenProjectApiError('API unavailable', 500),
-							);
+					if (filter.id === 'one') {
+						return success<OpenProjectWorkPackage[], OpenProjectApiError>([
+							makePackage(1),
+							makePackage(2),
+						]);
+					}
+					if (filter.id === 'two') {
+						return success<OpenProjectWorkPackage[], OpenProjectApiError>([
+							makePackage(2),
+							makePackage(3),
+						]);
+					}
+					return failure<OpenProjectWorkPackage[], OpenProjectApiError>(
+						new OpenProjectApiError('API unavailable', 500),
+					);
 				},
 			},
 			{
-				reconcile: async (_filter, packages) => {
+				reconcile: async (_group, packages) => {
 					reconciled.push(packages.map((workPackage) => workPackage.id));
 					return oneCreated;
 				},
@@ -81,15 +104,45 @@ void describe('SyncEngine', () => {
 
 		const result = await engine.sync();
 
-		assert.deepEqual(fetched, ['one', 'two']);
-		assert.deepEqual(reconciled, [[1]]);
+		assert.deepEqual(fetched, ['one', 'two', 'three']);
+		assert.deepEqual(reconciled, [[1, 2, 3]]);
 		assert.equal(result.status, 'partial');
 		assert.deepEqual(result.counts, oneCreated);
-		assert.equal(result.filters[1]?.error, 'API unavailable');
+		assert.equal(result.filters[1]?.error, 'Alternative "Alternative three" failed: API unavailable No notes in this group were reconciled or pruned.');
+	});
+
+	void it('does not reconcile or prune a group when one alternative fails', async () => {
+		const group = makeGroup('union', 'OpenProject/Union', [
+			makeRule('one'),
+			makeRule('failed'),
+		]);
+		const engine = new SyncEngine(
+			{
+				fetchWorkPackages: async (filter) =>
+					filter.id === 'one'
+						? success<OpenProjectWorkPackage[], OpenProjectApiError>([
+								makePackage(1),
+							])
+						: failure<OpenProjectWorkPackage[], OpenProjectApiError>(
+								new OpenProjectApiError('API unavailable', 500),
+							),
+			},
+			{
+				reconcile: async () => {
+					assert.fail('A partially fetched group must not be reconciled.');
+				},
+			},
+			() => makeSettings([group]),
+		);
+
+		const result = await engine.sync();
+
+		assert.equal(result.status, 'error');
+		assert.match(result.filters[0]?.error ?? '', /No notes .* reconciled or pruned/);
 	});
 
 	void it('returns immediately when a sync is already running', async () => {
-		const settings = makeSettings([makeFilter('one', 'OpenProject/One')]);
+		const settings = makeSettings([makeGroup('one', 'OpenProject/One')]);
 		let resolveFetch!: (
 			result: ReturnType<typeof success<OpenProjectWorkPackage[], OpenProjectApiError>>,
 		) => void;
@@ -115,7 +168,7 @@ void describe('SyncEngine', () => {
 	});
 
 	void it('does not call the API when pull sync is disabled', async () => {
-		const settings = makeSettings([makeFilter('one', 'OpenProject/One')]);
+		const settings = makeSettings([makeGroup('one', 'OpenProject/One')]);
 		settings.pullEnabled = false;
 		let fetchCount = 0;
 		const engine = new SyncEngine(
@@ -135,10 +188,10 @@ void describe('SyncEngine', () => {
 		assert.equal(fetchCount, 0);
 	});
 
-	void it('skips all filters with overlapping target folders', async () => {
+	void it('skips groups with overlapping target folders', async () => {
 		const settings = makeSettings([
-			makeFilter('parent', 'OpenProject'),
-			makeFilter('child', 'OpenProject/Child'),
+			makeGroup('parent', 'OpenProject'),
+			makeGroup('child', 'OpenProject/Child'),
 		]);
 		let fetchCount = 0;
 		const engine = new SyncEngine(
@@ -157,6 +210,10 @@ void describe('SyncEngine', () => {
 		assert.equal(result.status, 'error');
 		assert.equal(fetchCount, 0);
 		assert.equal(result.filters.length, 2);
-		assert.ok(result.filters.every((filter) => filter.error?.includes('overlapping')));
+		assert.ok(
+			result.filters.every((filterGroup) =>
+				filterGroup.error?.includes('overlapping'),
+			),
+		);
 	});
 });

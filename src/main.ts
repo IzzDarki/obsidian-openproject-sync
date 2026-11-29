@@ -91,8 +91,8 @@ export default class OpenProjectSyncPlugin extends Plugin {
 	 * Runs a user-requested sync and reports its outcome.
 	 * Scheduled runs use the status bar instead to avoid repeated interruption notices.
 	 */
-	async runManualSync(filterId?: string): Promise<void> {
-		const result = await this.syncEngine.sync(filterId);
+	async runManualSync(filterGroupId?: string): Promise<void> {
+		const result = await this.syncEngine.sync(filterGroupId);
 		if (result.status === 'already-running') {
 			new Notice('OpenProject sync is already running.');
 			return;
@@ -102,7 +102,7 @@ export default class OpenProjectSyncPlugin extends Plugin {
 			return;
 		}
 		if (result.status === 'no-filters') {
-			new Notice('No enabled OpenProject sync filters are available.');
+			new Notice('No enabled OpenProject filter groups are available.');
 			return;
 		}
 		new Notice(this.describeSyncResult(result));
@@ -132,7 +132,7 @@ export default class OpenProjectSyncPlugin extends Plugin {
 		const summary = `OpenProject sync ${result.status}: ${created} created, ${updated} updated, ${renamed} renamed, ${pruned} pruned.`;
 		const errors = result.filters
 			.filter((filter) => filter.error)
-			.map((filter) => `${filter.filterName}: ${filter.error}`);
+			.map((filter) => `${filter.filterGroupName}: ${filter.error}`);
 		return errors.length ? `${summary} ${errors.join(' ')}` : summary;
 	}
 }

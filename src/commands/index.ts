@@ -1,6 +1,6 @@
 import { FuzzySuggestModal, Notice } from 'obsidian';
 import type OpenProjectSyncPlugin from '../main';
-import type { SyncFilterRule } from '../types';
+import type { SyncFilterGroup } from '../types';
 
 /** Registers user-facing sync actions and the existing connection test command. */
 export function registerCommands(plugin: OpenProjectSyncPlugin): void {
@@ -12,14 +12,14 @@ export function registerCommands(plugin: OpenProjectSyncPlugin): void {
 
 	plugin.addCommand({
 		id: 'sync-specific-filter',
-		name: 'Sync specific filter',
+		name: 'Sync specific filter group',
 		callback: () => {
-			const filters = plugin.settings.filters.filter((filter) => filter.enabled);
-			if (filters.length === 0) {
-				new Notice('No enabled OpenProject sync filters are available.');
+			const filterGroups = plugin.settings.filterGroups.filter((group) => group.enabled);
+			if (filterGroups.length === 0) {
+				new Notice('No enabled OpenProject filter groups are available.');
 				return;
 			}
-			new FilterSyncModal(plugin, filters).open();
+			new FilterGroupSyncModal(plugin, filterGroups).open();
 		},
 	});
 
@@ -45,24 +45,24 @@ export function registerCommands(plugin: OpenProjectSyncPlugin): void {
 	});
 }
 
-/** Lets the user select one enabled filter without registering stale per-filter commands. */
-class FilterSyncModal extends FuzzySuggestModal<SyncFilterRule> {
+/** Lets the user select one enabled filter group without stale per-group commands. */
+class FilterGroupSyncModal extends FuzzySuggestModal<SyncFilterGroup> {
 	constructor(
 		private readonly plugin: OpenProjectSyncPlugin,
-		private readonly filters: SyncFilterRule[],
+		private readonly filterGroups: SyncFilterGroup[],
 	) {
 		super(plugin.app);
 	}
 
-	getItems(): SyncFilterRule[] {
-		return this.filters;
+	getItems(): SyncFilterGroup[] {
+		return this.filterGroups;
 	}
 
-	getItemText(filter: SyncFilterRule): string {
-		return filter.name;
+	getItemText(filterGroup: SyncFilterGroup): string {
+		return `${filterGroup.name} (${filterGroup.alternatives.length} OR alternatives)`;
 	}
 
-	onChooseItem(filter: SyncFilterRule): void {
-		void this.plugin.runManualSync(filter.id);
+	onChooseItem(filterGroup: SyncFilterGroup): void {
+		void this.plugin.runManualSync(filterGroup.id);
 	}
 }

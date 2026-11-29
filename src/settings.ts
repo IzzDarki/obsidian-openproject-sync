@@ -4,6 +4,7 @@ import {
 	OpenProjectCategory,
 	OpenProjectMetadataCache,
 	OpenProjectType,
+	SyncFilterGroup,
 	SyncFilterRule,
 } from './types';
 
@@ -16,10 +17,19 @@ export interface OpenProjectSyncSettings {
 	filenameTemplate: string;
 	autoSyncIntervalMinutes: number;
 	syncOnStartup: boolean;
-	filters: SyncFilterRule[];
+	filterGroups: SyncFilterGroup[];
 	mappings: AttributeMappingRule[];
 	cachedMetadata: OpenProjectMetadataCache;
 }
+
+type LegacySyncFilterRule = SyncFilterRule & {
+	enabled?: boolean;
+	targetFolder?: string;
+};
+
+type LoadedOpenProjectSyncSettings = Partial<OpenProjectSyncSettings> & {
+	filters?: LegacySyncFilterRule[];
+};
 
 export const EMPTY_METADATA_CACHE: OpenProjectMetadataCache = {
 	lastFetchedAt: null,
@@ -33,12 +43,10 @@ export const EMPTY_METADATA_CACHE: OpenProjectMetadataCache = {
 	warnings: [],
 };
 
-export function createDefaultFilter(index = 1): SyncFilterRule {
+export function createDefaultFilterRule(index = 1): SyncFilterRule {
 	return {
-		id: `filter-${Date.now()}-${index}`,
-		name: index === 1 ? 'Assigned to me' : `Filter ${index}`,
-		enabled: true,
-		targetFolder: index === 1 ? 'OpenProject/Assigned' : `OpenProject/Filter-${index}`,
+		id: `filter-rule-${Date.now()}-${index}`,
+		name: index === 1 ? 'Assigned to me' : `Alternative ${index}`,
 		assignedToMe: index === 1,
 		statusScope: 'open',
 		statusIds: [],
@@ -46,6 +54,20 @@ export function createDefaultFilter(index = 1): SyncFilterRule {
 		typeIds: [],
 		categoryIds: [],
 		customFiltersJson: '',
+	};
+}
+
+export function createDefaultFilterGroup(index = 1): SyncFilterGroup {
+	const name = index === 1 ? 'Assigned to me' : `Filter group ${index}`;
+	const alternative = createDefaultFilterRule(index);
+	alternative.name = name;
+	return {
+		id: `filter-group-${Date.now()}-${index}`,
+		name,
+		enabled: true,
+		targetFolder:
+			index === 1 ? 'OpenProject/Assigned' : `OpenProject/Filter-${index}`,
+		alternatives: [alternative],
 	};
 }
 
@@ -147,19 +169,25 @@ export const DEFAULT_SETTINGS: OpenProjectSyncSettings = {
 	filenameTemplate: '{{id}} - {{subject}}',
 	autoSyncIntervalMinutes: 15,
 	syncOnStartup: false,
-	filters: [
+	filterGroups: [
 		{
 			id: 'default-assigned',
 			name: 'Assigned to me',
 			enabled: true,
 			targetFolder: 'OpenProject/Assigned',
-			assignedToMe: true,
-			statusScope: 'open',
-			statusIds: [],
-			projectIds: [],
-			typeIds: [],
-			categoryIds: [],
-			customFiltersJson: '',
+			alternatives: [
+				{
+					id: 'default-assigned-alternative',
+					name: 'Assigned to me',
+					assignedToMe: true,
+					statusScope: 'open',
+					statusIds: [],
+					projectIds: [],
+					typeIds: [],
+					categoryIds: [],
+					customFiltersJson: '',
+				},
+			],
 		},
 	],
 	mappings: [...DEFAULT_MAPPINGS],
@@ -176,19 +204,31 @@ export const DEFAULT_SETTINGS: OpenProjectSyncSettings = {
  * scheduler accidentally.
  */
 export function normalizeSettings(
-	loaded: Partial<OpenProjectSyncSettings> | null,
+	loaded: LoadedOpenProjectSyncSettings | null,
 ): OpenProjectSyncSettings {
-	const settings = Object.assign({}, DEFAULT_SETTINGS, loaded);
+	const { filters: legacyFilters, ...currentSettings } = loaded ?? {};
+	const settings = Object.assign({}, DEFAULT_SETTINGS, currentSettings);
 	settings.cachedMetadata = Object.assign(
 		{},
 		EMPTY_METADATA_CACHE,
-		loaded?.cachedMetadata,
+		currentSettings.cachedMetadata,
 	);
-	settings.filters = Array.isArray(loaded?.filters)
-		? loaded.filters
-		: [...DEFAULT_SETTINGS.filters];
-	settings.mappings = Array.isArray(loaded?.mappings)
-		? loaded.mappings
+	settings.filterGroups = Array.isArray(currentSettings.filterGroups)
+		? currentSettings.filterGroups
+		: Array.isArray(legacyFilters)
+			? legacyFilters.map(migrateLegacyFilter)
+			: DEFAULT_SETTINGS.filterGroups.map((group) => ({
+					...group,
+					alternatives: group.alternatives.map((alternative) => ({
+						...alternative,
+						statusIds: [...alternative.statusIds],
+						projectIds: [...alternative.projectIds],
+						typeIds: [...alternative.typeIds],
+						categoryIds: [...alternative.categoryIds],
+					})),
+				}));
+	settings.mappings = Array.isArray(currentSettings.mappings)
+		? currentSettings.mappings
 		: [...DEFAULT_SETTINGS.mappings];
 	settings.anchorProperty = settings.anchorProperty.trim() || 'openproject_id';
 	settings.filenameTemplate =
@@ -199,6 +239,20 @@ export function normalizeSettings(
 		? Math.max(0, settings.autoSyncIntervalMinutes)
 		: DEFAULT_SETTINGS.autoSyncIntervalMinutes;
 	return settings;
+}
+
+function migrateLegacyFilter(
+	filter: LegacySyncFilterRule,
+	index: number,
+): SyncFilterGroup {
+	const { id, name, enabled, targetFolder, ...rule } = filter;
+	return {
+		id,
+		name,
+		enabled: enabled ?? true,
+		targetFolder: targetFolder ?? `OpenProject/Filter-${index + 1}`,
+		alternatives: [{ ...rule, id: `${id}-alternative`, name }],
+	};
 }
 
 /**
@@ -213,14 +267,14 @@ export function normalizeFolderPath(folder: string): string {
 }
 
 /**
- * Validates that every enabled filter has a non-empty, non-overlapping target folder.
+ * Validates that every enabled filter group has a non-empty, non-overlapping target folder.
  */
 export function validateFilterFolders(
-	filters: SyncFilterRule[],
+	filterGroups: SyncFilterGroup[],
 ): FilterFolderIssue[] {
 	const issues: FilterFolderIssue[] = [];
-	const normalized = filters
-		.filter((f) => f.enabled)
+	const normalized = filterGroups
+		.filter((group) => group.enabled)
 		.map((f) => ({
 			id: f.id,
 			name: f.name,
@@ -230,8 +284,8 @@ export function validateFilterFolders(
 	for (const entry of normalized) {
 		if (!entry.path) {
 			issues.push({
-				filterId: entry.id,
-				message: `Filter "${entry.name}" needs a target folder.`,
+				filterGroupId: entry.id,
+				message: `Filter group "${entry.name}" needs a target folder.`,
 			});
 		}
 	}
@@ -246,15 +300,15 @@ export function validateFilterFolders(
 
 			if (a.path === b.path) {
 				issues.push({
-					filterId: b.id,
-					message: `Target folder "${b.path}" is already used by filter "${a.name}".`,
+					filterGroupId: b.id,
+					message: `Target folder "${b.path}" is already used by filter group "${a.name}".`,
 				});
 			} else if (
 				a.path.startsWith(`${b.path}/`) ||
 				b.path.startsWith(`${a.path}/`)
 			) {
 				issues.push({
-					filterId: b.id,
+					filterGroupId: b.id,
 					message: `Target folder "${b.path}" overlaps with "${a.path}" ("${a.name}").`,
 				});
 			}

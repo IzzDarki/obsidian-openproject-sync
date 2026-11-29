@@ -4,7 +4,7 @@ import {
 	FilterSyncResult,
 	OpenProjectWorkPackage,
 	SyncCounts,
-	SyncFilterRule,
+	SyncFilterGroup,
 	SyncRunResult,
 	SyncRunStatus,
 } from '../types';
@@ -19,7 +19,7 @@ export interface SyncStatusUpdate {
 /**
  * Coordinates pull-only sync runs.
  *
- * Filters run sequentially because each owns a separate folder. A lock rejects
+ * Filter groups run sequentially because each owns a separate folder. A lock rejects
  * overlapping manual, startup, or scheduled runs; an individual filter failure
  * is recorded and does not prevent later filters from running.
  */
@@ -34,16 +34,16 @@ export class SyncEngine {
 	) {}
 
 	/**
-	 * Syncs every enabled filter, or only the enabled filter with the given ID.
+	 * Syncs every enabled filter group, or only the group with the given ID.
 	 *
 	 * Folder conflicts are rejected before contacting OpenProject, since two
-	 * filters writing overlapping trees could otherwise prune each other's notes.
-	 * A filter's notes are reconciled only after its complete API result succeeds.
+	 * groups writing overlapping trees could otherwise prune each other's notes.
+	 * A group's notes are reconciled only after all of its alternative queries succeed.
 	 *
-	 * @param filterId Optional ID restricting this run to one enabled filter.
-	 * @returns Per-filter errors and aggregate counts, or a disabled/no-op status.
+	 * @param filterGroupId Optional ID restricting this run to one enabled group.
+	 * @returns Per-group errors and aggregate counts, or a disabled/no-op status.
 	 */
-	async sync(filterId?: string): Promise<SyncRunResult> {
+	async sync(filterGroupId?: string): Promise<SyncRunResult> {
 		const startedAt = new Date().toISOString();
 		if (this.running) {
 			return this.result('already-running', startedAt, [], emptyCounts());
@@ -60,15 +60,15 @@ export class SyncEngine {
 			return result;
 		}
 
-		const filters = filterId
-			? settings.filters.filter((filter) => filter.id === filterId && filter.enabled)
-			: settings.filters.filter((filter) => filter.enabled);
-		if (filters.length === 0) {
+		const filterGroups = filterGroupId
+			? settings.filterGroups.filter((group) => group.id === filterGroupId && group.enabled)
+			: settings.filterGroups.filter((group) => group.enabled);
+		if (filterGroups.length === 0) {
 			const result = this.result('no-filters', startedAt, [], emptyCounts());
 			this.onStatusChange({
 				status: result.status,
 				completedAt: result.completedAt,
-				message: 'No enabled sync filters.',
+				message: 'No enabled filter groups.',
 			});
 			return result;
 		}
@@ -77,46 +77,70 @@ export class SyncEngine {
 		this.running = true;
 		this.onStatusChange({ status: 'running', message: 'Syncing OpenProject…' });
 		const filterResults: FilterSyncResult[] = [];
-		const folderErrors = findFolderErrors(settings.filters);
+		const folderErrors = findFolderErrors(settings.filterGroups);
 		try {
-			for (const filter of filters) {
-				const folderError = folderErrors.get(filter.id);
+			for (const filterGroup of filterGroups) {
+				const folderError = folderErrors.get(filterGroup.id);
 				if (folderError) {
 					filterResults.push({
-						filterId: filter.id,
-						filterName: filter.name,
+						filterGroupId: filterGroup.id,
+						filterGroupName: filterGroup.name,
 						error: folderError,
 					});
 					continue;
 				}
 
+				if (filterGroup.alternatives.length === 0) {
+					filterResults.push({
+						filterGroupId: filterGroup.id,
+						filterGroupName: filterGroup.name,
+						error: `Filter group "${filterGroup.name}" must contain at least one alternative.`,
+					});
+					continue;
+				}
+
 				try {
-					const packagesResult = await this.client.fetchWorkPackages(filter);
-					if (packagesResult.isFailure()) {
-						const error = packagesResult.value;
+					const packagesById = new Map<number, OpenProjectWorkPackage>();
+					let alternativeError: string | null = null;
+					for (const alternative of filterGroup.alternatives) {
+						const packagesResult =
+							await this.client.fetchWorkPackages(alternative);
+						if (packagesResult.isFailure()) {
+							alternativeError =
+								`Alternative "${alternative.name}" failed: ${getErrorMessage(packagesResult.value)}`;
+							break;
+						}
+						for (const workPackage of packagesResult.getOrThrow()) {
+							if (!packagesById.has(workPackage.id)) {
+								packagesById.set(workPackage.id, workPackage);
+							}
+						}
+					}
+
+					if (alternativeError) {
 						filterResults.push({
-							filterId: filter.id,
-							filterName: filter.name,
-							error: getErrorMessage(error),
+							filterGroupId: filterGroup.id,
+							filterGroupName: filterGroup.name,
+							error: `${alternativeError} No notes in this group were reconciled or pruned.`,
 						});
 						continue;
 					}
 
-					// The API client returns only after all pages have loaded successfully.
+					// Reconcile once against the union so alternatives behave as OR.
 					const counts = await this.noteStore.reconcile(
-						filter,
-						packagesResult.value as OpenProjectWorkPackage[],
+						filterGroup,
+						Array.from(packagesById.values()),
 						settings,
 					);
 					filterResults.push({
-						filterId: filter.id,
-						filterName: filter.name,
+						filterGroupId: filterGroup.id,
+						filterGroupName: filterGroup.name,
 						counts,
 					});
 				} catch (error) {
 					filterResults.push({
-						filterId: filter.id,
-						filterName: filter.name,
+						filterGroupId: filterGroup.id,
+						filterGroupName: filterGroup.name,
 						error: getErrorMessage(error),
 					});
 				}
@@ -173,12 +197,12 @@ export class SyncEngine {
  * Marks both filters invalid for any overlap; allowing either one to prune would
  * make ownership of notes in the shared subtree ambiguous.
  */
-function findFolderErrors(filters: SyncFilterRule[]): Map<string, string> {
+function findFolderErrors(filterGroups: SyncFilterGroup[]): Map<string, string> {
 	const errors = new Map(
-		validateFilterFolders(filters).map((issue) => [issue.filterId, issue.message]),
+		validateFilterFolders(filterGroups).map((issue) => [issue.filterGroupId, issue.message]),
 	);
-	const enabled = filters
-		.filter((filter) => filter.enabled)
+	const enabled = filterGroups
+		.filter((group) => group.enabled)
 		.map((filter) => ({
 			filter,
 			path: normalizeFolderPath(filter.targetFolder),
@@ -190,7 +214,7 @@ function findFolderErrors(filters: SyncFilterRule[]): Map<string, string> {
 			entry.path.includes('\0') ||
 			entry.path.split('/').some((part) => !part || part === '.' || part === '..')
 		) {
-			errors.set(entry.filter.id, `Filter "${entry.filter.name}" has an invalid target folder.`);
+			errors.set(entry.filter.id, `Filter group "${entry.filter.name}" has an invalid target folder.`);
 		}
 	}
 	for (let i = 0; i < enabled.length; i++) {
@@ -204,7 +228,7 @@ function findFolderErrors(filters: SyncFilterRule[]): Map<string, string> {
 				a.path.startsWith(`${b.path}/`) ||
 				b.path.startsWith(`${a.path}/`)
 			) {
-				const message = `Filters "${a.filter.name}" and "${b.filter.name}" have overlapping target folders.`;
+				const message = `Filter groups "${a.filter.name}" and "${b.filter.name}" have overlapping target folders.`;
 				errors.set(a.filter.id, message);
 				errors.set(b.filter.id, message);
 			}

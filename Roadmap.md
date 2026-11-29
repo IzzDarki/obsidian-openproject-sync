@@ -7,12 +7,14 @@ This roadmap outlines the architecture, design principles, and phased milestones
 1. **Idempotent Pull Sync (OpenProject → Obsidian)**
    - Repeated syncs update mapped content from current OpenProject state without unnecessary writes, while preserving unrelated note properties and configured transition timestamps.
    - Every synced work package is identified by an anchor frontmatter property (default: `openproject_id`), rather than by filename alone.
-   - When a work package is deleted in OpenProject or no longer matches a filter, its corresponding note in that filter's folder is removed from Obsidian (using `app.fileManager.trashFile` by default so deletions are recoverable via Obsidian Trash).
+   - When a work package is deleted in OpenProject or no longer matches any alternative in its group, its corresponding note in that group's folder is moved to Obsidian Trash.
+   - If any alternative query fails, do not reconcile or prune that group for the run.
 
-2. **Multi-Filter → Per-Folder Sync with Global Mapping**
-   - Users configure **one or more named sync filters** (e.g., *My Tasks*, *Project Alpha Bugs*, *Frontend Category*).
-   - **Each filter targets one dedicated vault folder** (folders must be distinct per filter so reconciliation stays unambiguous).
-   - **Attribute & value mappings are defined globally** and applied uniformly across all filters, with sensible defaults and reusable mapping building blocks.
+2. **Filter Groups with Explicit OR → Per-Folder Sync**
+   - Users configure **one or more named filter groups** (e.g., *My Tasks*, *Project Alpha Bugs*).
+   - Each group contains one or more query alternatives. Criteria inside an alternative are combined with AND; alternatives are combined with OR by unioning their OpenProject results.
+   - Each group owns one dedicated vault folder. Different enabled groups must use non-overlapping folders so reconciliation and pruning stay unambiguous; alternatives within a group intentionally share the folder.
+   - **Attribute & value mappings are defined globally** and applied uniformly across all groups.
 
 3. **Full Note Representation (Frontmatter + Markdown Description)**
    - Structured OpenProject attributes (`status`, `type`, `priority`, `category`, `project`, `assignee`, `startDate`, `dueDate`, `estimatedTime`, `percentageDone`, `url`, etc.) map to **YAML frontmatter properties**.
@@ -25,7 +27,7 @@ This roadmap outlines the architecture, design principles, and phased milestones
 
 5. **Pull-Only Sync**
    - OpenProject is the source of truth. The plugin reads work packages and reconciles notes in the vault.
-   - Supports **periodic background syncing** on a configurable interval (`this.registerInterval`), optional sync on startup, and manual commands (**Sync all filters now**, **Sync specific filter**).
+   - Supports **periodic background syncing** on a configurable interval (`this.registerInterval`), optional sync on startup, and manual commands (**Sync all filters now**, **Sync specific filter group**).
    - No two-way synchronization, push endpoints, or direction controls are planned.
 
 ---
@@ -41,9 +43,10 @@ This roadmap outlines the architecture, design principles, and phased milestones
   - Paginated work-package requests with URL-encoded JSON `filters`; category-filtered requests use project/workspace context.
   - Metadata discovery endpoints (`/projects`, `/types`, `/statuses`, `/priorities`, workspace types and categories) to power settings UI dropdowns.
 - [x] Build Settings UI connection section with `SecretComponent` for the API token and a **Test connection & refresh metadata** button.
-- [x] Define multi-filter configuration model:
-  - Per-filter target vault folder (with validation against duplicate/overlapping folders).
-  - Filter criteria: assigned to me (`assignee = me`), status scope (`open`, `closed`, `all`, or specific statuses), projects, types, categories, and optional raw API v3 JSON filter override.
+- [x] Define filter-group configuration model:
+  - Each group owns a target vault folder, validated against duplicate/overlapping folders used by other enabled groups.
+  - Each group's alternatives support assigned-to-me (`assignee = me`), status scope (`open`, `closed`, `all`, or specific statuses), projects, types, categories, and optional raw API v3 JSON filter override.
+  - Criteria in an alternative are ANDed; results from alternatives in one group are ORed.
 
 ---
 
@@ -67,14 +70,15 @@ This roadmap outlines the architecture, design principles, and phased milestones
 ### Milestone 3 — Idempotent One-Way Sync (OpenProject → Obsidian) (`v0.3.0`)
 **Goal:** Complete end-to-end deterministic pull sync including Markdown descriptions, pruning, and periodic execution.
 
-- [x] Implement deterministic note reconciliation per filter folder (`src/sync/note-store.ts`, `src/sync/sync-engine.ts`):
-  - Index existing notes in the filter's target folder by the `openproject_id` frontmatter anchor (via `MetadataCache`).
+- [x] Implement deterministic note reconciliation per filter-group folder (`src/sync/note-store.ts`, `src/sync/sync-engine.ts`):
+  - Fetch all alternatives in a group, union and deduplicate work packages by ID, then index notes in the group's target folder by the `openproject_id` anchor (via `MetadataCache`).
   - Create missing notes using a sanitized filename template (e.g., `{{id}} - {{subject}}`) and keep filenames synchronized if configured.
   - Update frontmatter atomically via `app.fileManager.processFrontMatter` (preserving the anchor ID and all mapped properties so output is independent of prior note state).
   - Convert OpenProject `description` (`description.raw` Markdown, with HTML-to-Markdown fallback via Obsidian's `htmlToMarkdown` when `raw` is unavailable) into the note body.
-  - Trash/delete synced notes in the filter's folder whose `openproject_id` no longer exists in the filter's OpenProject result set (only deleting notes carrying the OpenProject anchor property so unrelated user files are untouched).
+  - Trash synced notes in the group's folder whose `openproject_id` no longer exists in the group's union result (only notes carrying the OpenProject anchor are eligible).
+  - Skip reconciliation and pruning for a group if any alternative query fails.
 - [x] Add **periodic sync scheduler** (`autoSyncIntervalMinutes` via `this.registerInterval`), optional sync on Obsidian startup (`onLayoutReady`), and overlap/mutex protection so concurrent syncs cannot race.
-- [x] Add commands (**Sync all filters now**, **Sync specific filter**) and a ribbon icon + status bar indicator showing last sync time/status.
+- [x] Add commands (**Sync all filters now**, **Sync specific filter group**) and a ribbon icon + status bar indicator showing last sync time/status.
 
 ---
 

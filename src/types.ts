@@ -153,14 +153,10 @@ export type OpenProjectFilterEntry = Record<
 	}
 >;
 
-/**
- * A single filter rule that syncs matching work packages into one target folder.
- */
+/** One OpenProject query alternative; criteria within it are combined with AND. */
 export interface SyncFilterRule {
 	id: string;
 	name: string;
-	enabled: boolean;
-	targetFolder: string;
 	assignedToMe: boolean;
 	statusScope: FilterStatusScope;
 	statusIds: number[];
@@ -171,10 +167,22 @@ export interface SyncFilterRule {
 }
 
 /**
+ * A destination folder and its alternative queries, combined with OR semantics.
+ * The folder is reconciled once against the union of all alternative results.
+ */
+export interface SyncFilterGroup {
+	id: string;
+	name: string;
+	enabled: boolean;
+	targetFolder: string;
+	alternatives: SyncFilterRule[];
+}
+
+/**
  * Validation issue for filter folder configuration.
  */
 export interface FilterFolderIssue {
-	filterId: string;
+	filterGroupId: string;
 	message: string;
 }
 
@@ -229,8 +237,8 @@ export interface SyncCounts {
 }
 
 export interface FilterSyncResult {
-	filterId: string;
-	filterName: string;
+	filterGroupId: string;
+	filterGroupName: string;
 	counts?: SyncCounts;
 	error?: string;
 }

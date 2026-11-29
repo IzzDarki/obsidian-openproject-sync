@@ -8,7 +8,8 @@ import {
 } from 'obsidian';
 import type OpenProjectSyncPlugin from '../main';
 import {
-	createDefaultFilter,
+	createDefaultFilterGroup,
+	createDefaultFilterRule,
 	DEFAULT_MAPPINGS,
 	getCategoriesForProjects,
 	getTypesForProjects,
@@ -18,6 +19,7 @@ import {
 	AttributeMappingRule,
 	FilterStatusScope,
 	OpenProjectAttributeKey,
+	SyncFilterGroup,
 	SyncFilterRule,
 	ValueTransformType,
 } from '../types';
@@ -73,7 +75,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 				items: [
 					{
 						name: 'Sync from OpenProject to vault',
-						desc: 'Pull matching work packages into their filter folders.',
+						desc: 'Pull matching work packages into their filter-group folders.',
 						control: {
 							type: 'toggle',
 							key: 'pullEnabled',
@@ -448,53 +450,57 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 	private renderFiltersSection(containerEl: HTMLElement): void {
 		new Setting(containerEl)
 			.setDesc(
-				'Each filter syncs matching OpenProject work packages into its own dedicated folder.',
+				'Each group syncs the union of its alternatives (OR) into one folder. Criteria within an alternative are combined (AND).',
 			)
 			.addButton((button) =>
-				button.setButtonText('Add filter').onClick(async () => {
-					const nextIndex = this.plugin.settings.filters.length + 1;
-					this.plugin.settings.filters.push(createDefaultFilter(nextIndex));
+				button.setButtonText('Add filter group').onClick(async () => {
+					const nextIndex = this.plugin.settings.filterGroups.length + 1;
+					this.plugin.settings.filterGroups.push(
+						createDefaultFilterGroup(nextIndex),
+					);
 					await this.plugin.saveSettings();
 					this.update();
 				}),
 			);
 
-		const folderIssues = validateFilterFolders(this.plugin.settings.filters);
+		const folderIssues = validateFilterFolders(
+			this.plugin.settings.filterGroups,
+		);
 		const issueByFilterId = new Map(
-			folderIssues.map((issue) => [issue.filterId, issue.message]),
+			folderIssues.map((issue) => [issue.filterGroupId, issue.message]),
 		);
 
-		for (const filter of this.plugin.settings.filters) {
-			this.renderFilterCard(
+		for (const filterGroup of this.plugin.settings.filterGroups) {
+			this.renderFilterGroup(
 				containerEl,
-				filter,
-				issueByFilterId.get(filter.id),
+				filterGroup,
+				issueByFilterId.get(filterGroup.id),
 			);
 		}
 	}
 
-	private renderFilterCard(
+	private renderFilterGroup(
 		containerEl: HTMLElement,
-		filter: SyncFilterRule,
+		filterGroup: SyncFilterGroup,
 		folderIssue?: string,
 	): void {
 		const cardEl = containerEl.createDiv({ cls: 'openproject-filter-card' });
 
 		const headerSetting = new Setting(cardEl)
 			.setHeading()
-			.setName(filter.name.trim() || 'Untitled filter')
+			.setName(filterGroup.name.trim() || 'Untitled filter group')
 			.setDesc(
-				filter.enabled
-					? `Syncing to "${filter.targetFolder || '(no folder)'}"`
-					: 'Filter is disabled',
+				filterGroup.enabled
+					? `Syncing ${filterGroup.alternatives.length} OR alternatives to "${filterGroup.targetFolder || '(no folder)'}"`
+					: 'Filter group is disabled',
 			);
 
 		headerSetting.addToggle((toggle) =>
 			toggle
-				.setTooltip('Enable or disable this filter')
-				.setValue(filter.enabled)
+				.setTooltip('Enable or disable this filter group')
+				.setValue(filterGroup.enabled)
 				.onChange(async (value) => {
-					filter.enabled = value;
+					filterGroup.enabled = value;
 					await this.plugin.saveSettings();
 					this.update();
 				}),
@@ -503,10 +509,12 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		headerSetting.addExtraButton((button) =>
 			button
 				.setIcon('trash')
-				.setTooltip('Delete filter')
+				.setTooltip('Delete filter group')
 				.onClick(async () => {
-					this.plugin.settings.filters =
-						this.plugin.settings.filters.filter((f) => f.id !== filter.id);
+					this.plugin.settings.filterGroups =
+						this.plugin.settings.filterGroups.filter(
+							(group) => group.id !== filterGroup.id,
+						);
 					await this.plugin.saveSettings();
 					this.update();
 				}),
@@ -520,37 +528,126 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		}
 
 		new Setting(cardEl)
-			.setName('Filter name')
-			.setDesc('Descriptive label for this filter configuration.')
+			.setName('Group name')
+			.setDesc('Descriptive label for this OR group.')
 			.addText((text) =>
 				text
-					.setPlaceholder('e.g. Assigned to me, Project Bugs')
-					.setValue(filter.name)
+					.setPlaceholder('e.g. Tasks for my teams')
+					.setValue(filterGroup.name)
 					.onChange(async (value) => {
-						filter.name = value;
+						filterGroup.name = value;
 						await this.plugin.saveSettings();
-						headerSetting.setName(value.trim() || 'Untitled filter');
+						headerSetting.setName(value.trim() || 'Untitled filter group');
 					}),
 			);
 
 		new Setting(cardEl)
 			.setName('Target folder')
-			.setDesc('Vault folder where notes for this filter are stored.')
+			.setDesc('Vault folder shared by all alternatives in this group.')
 			.addText((text) =>
 				text
-					.setPlaceholder('OpenProject/Assigned')
-					.setValue(filter.targetFolder)
+					.setPlaceholder('OpenProject/Tasks')
+					.setValue(filterGroup.targetFolder)
 					.onChange(async (value) => {
-						filter.targetFolder = value;
+						filterGroup.targetFolder = value;
 						await this.plugin.saveSettings();
 						headerSetting.setDesc(
-							filter.enabled
-								? `Syncing to "${value.trim() || '(no folder)'}"`
-								: 'Filter is disabled',
+							filterGroup.enabled
+								? `Syncing ${filterGroup.alternatives.length} OR alternatives to "${value.trim() || '(no folder)'}"`
+								: 'Filter group is disabled',
 						);
 					}),
 			);
 
+		new Setting(cardEl)
+			.setName('Alternative filters')
+			.setDesc(
+				'Work packages matching any alternative are synced. Add alternatives to combine different queries with OR.',
+			)
+			.addButton((button) =>
+				button.setButtonText('Add alternative').onClick(async () => {
+					const nextIndex = filterGroup.alternatives.length + 1;
+					const first = filterGroup.alternatives[0];
+					const alternative = first
+						? {
+								...first,
+								id: `filter-rule-${Date.now()}-${nextIndex}`,
+								name: `Alternative ${nextIndex}`,
+								statusIds: [...first.statusIds],
+								projectIds: [...first.projectIds],
+								typeIds: [...first.typeIds],
+								categoryIds: [...first.categoryIds],
+							}
+						: createDefaultFilterRule(nextIndex);
+					filterGroup.alternatives.push(alternative);
+					await this.plugin.saveSettings();
+					this.update();
+				}),
+			);
+
+		for (let index = 0; index < filterGroup.alternatives.length; index++) {
+			const alternative = filterGroup.alternatives[index];
+			if (!alternative) continue;
+			this.renderFilterAlternative(
+				cardEl,
+				filterGroup,
+				alternative,
+				index,
+			);
+		}
+	}
+
+	private renderFilterAlternative(
+		groupEl: HTMLElement,
+		filterGroup: SyncFilterGroup,
+		alternative: SyncFilterRule,
+		index: number,
+	): void {
+		const alternativeEl = groupEl.createDiv({
+			cls: 'openproject-filter-alternative',
+		});
+		const alternativeHeader = new Setting(alternativeEl)
+			.setHeading()
+			.setName(alternative.name.trim() || `Alternative ${index + 1}`)
+			.setDesc('Criteria in this alternative are combined with AND.');
+		if (filterGroup.alternatives.length > 1) {
+			alternativeHeader.addExtraButton((button) =>
+				button
+					.setIcon('trash')
+					.setTooltip('Remove alternative')
+					.onClick(async () => {
+						filterGroup.alternatives =
+							filterGroup.alternatives.filter(
+								(rule) => rule.id !== alternative.id,
+							);
+						await this.plugin.saveSettings();
+						this.update();
+					}),
+			);
+		}
+
+		new Setting(alternativeEl)
+			.setName('Alternative name')
+			.addText((text) =>
+				text
+					.setPlaceholder(`Alternative ${index + 1}`)
+					.setValue(alternative.name)
+					.onChange(async (value) => {
+						alternative.name = value;
+						await this.plugin.saveSettings();
+						alternativeHeader.setName(
+							value.trim() || `Alternative ${index + 1}`,
+						);
+					}),
+			);
+
+		this.renderFilterCriteria(alternativeEl, alternative);
+	}
+
+	private renderFilterCriteria(
+		cardEl: HTMLElement,
+		filter: SyncFilterRule,
+	): void {
 		const cache = this.plugin.settings.cachedMetadata;
 
 		this.renderIdMultiSelect(
@@ -647,7 +744,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		new Setting(cardEl)
 			.setName('Custom filters JSON (optional)')
 			.setDesc(
-				'Additional OpenProject API v3 filter array, e.g. [{"priority":{"operator":"=","values":["8"]}}].',
+				'Additional OpenProject API v3 criteria for this alternative, e.g. [{"priority":{"operator":"=","values":["8"]}}].',
 			)
 			.addTextArea((area) =>
 				area

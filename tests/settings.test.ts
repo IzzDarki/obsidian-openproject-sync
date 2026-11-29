@@ -1,7 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-	createDefaultFilter,
+	createDefaultFilterGroup,
+	createDefaultFilterRule,
 	DEFAULT_MAPPINGS,
 	EMPTY_METADATA_CACHE,
 	getCategoriesForProjects,
@@ -30,18 +31,60 @@ void describe('normalizeSettings', () => {
 		assert.equal(settings.anchorProperty, 'openproject_id');
 		assert.equal(settings.filenameTemplate, '{{id}} - {{subject}}');
 		assert.equal(settings.autoSyncIntervalMinutes, 0);
-		assert.ok(Array.isArray(settings.filters));
+		assert.ok(Array.isArray(settings.filterGroups));
 		assert.ok(Array.isArray(settings.mappings));
+	});
+
+	void it('migrates existing flat filters into one-alternative groups', () => {
+		const settings = normalizeSettings({
+			filters: [
+				{
+					id: 'legacy-id',
+					name: 'Legacy filter',
+					enabled: false,
+					targetFolder: 'Legacy/Folder',
+					assignedToMe: true,
+					statusScope: 'closed',
+					statusIds: [4],
+					projectIds: [10],
+					typeIds: [2],
+					categoryIds: [],
+					customFiltersJson: '',
+				},
+			],
+		});
+
+		assert.deepEqual(settings.filterGroups, [
+			{
+				id: 'legacy-id',
+				name: 'Legacy filter',
+				enabled: false,
+				targetFolder: 'Legacy/Folder',
+				alternatives: [
+					{
+						id: 'legacy-id-alternative',
+						name: 'Legacy filter',
+						assignedToMe: true,
+						statusScope: 'closed',
+						statusIds: [4],
+						projectIds: [10],
+						typeIds: [2],
+						categoryIds: [],
+						customFiltersJson: '',
+					},
+				],
+			},
+		]);
 	});
 });
 
 void describe('validateFilterFolders', () => {
 	void it('accepts distinct non-overlapping folders', () => {
-		const f1 = createDefaultFilter(1);
+		const f1 = createDefaultFilterGroup(1);
 		f1.id = 'f1';
 		f1.targetFolder = 'OpenProject/Assigned';
 
-		const f2 = createDefaultFilter(2);
+		const f2 = createDefaultFilterGroup(2);
 		f2.id = 'f2';
 		f2.targetFolder = 'OpenProject/Bugs';
 
@@ -49,35 +92,42 @@ void describe('validateFilterFolders', () => {
 	});
 
 	void it('flags empty target folders on enabled filters', () => {
-		const f1 = createDefaultFilter(1);
+		const f1 = createDefaultFilterGroup(1);
 		f1.id = 'f1';
 		f1.targetFolder = '   ';
 
 		const issues = validateFilterFolders([f1]);
 		assert.equal(issues.length, 1);
-		assert.equal(issues[0]?.filterId, 'f1');
+		assert.equal(issues[0]?.filterGroupId, 'f1');
 	});
 
-	void it('flags duplicate and nested folders among enabled filters', () => {
-		const f1 = createDefaultFilter(1);
+	void it('flags duplicate and nested folders among enabled groups', () => {
+		const f1 = createDefaultFilterGroup(1);
 		f1.id = 'f1';
 		f1.targetFolder = 'OpenProject';
 
-		const f2 = createDefaultFilter(2);
+		const f2 = createDefaultFilterGroup(2);
 		f2.id = 'f2';
 		f2.targetFolder = 'OpenProject/Bugs';
 
 		const issues = validateFilterFolders([f1, f2]);
 		assert.equal(issues.length, 1);
-		assert.equal(issues[0]?.filterId, 'f2');
+		assert.equal(issues[0]?.filterGroupId, 'f2');
+	});
+
+	void it('allows multiple OR alternatives within one group folder', () => {
+		const group = createDefaultFilterGroup(1);
+		group.alternatives.push(createDefaultFilterRule(2));
+
+		assert.deepEqual(validateFilterFolders([group]), []);
 	});
 
 	void it('ignores disabled filters during folder validation', () => {
-		const f1 = createDefaultFilter(1);
+		const f1 = createDefaultFilterGroup(1);
 		f1.id = 'f1';
 		f1.targetFolder = 'OpenProject/Assigned';
 
-		const f2 = createDefaultFilter(2);
+		const f2 = createDefaultFilterGroup(2);
 		f2.id = 'f2';
 		f2.enabled = false;
 		f2.targetFolder = 'OpenProject/Assigned';

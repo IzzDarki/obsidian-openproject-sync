@@ -4,7 +4,7 @@ import { workPackageToFrontmatter } from '../mapping/mapper';
 import {
 	OpenProjectWorkPackage,
 	SyncCounts,
-	SyncFilterRule,
+	SyncFilterGroup,
 } from '../types';
 
 /**
@@ -17,7 +17,7 @@ export class NoteStore {
 	constructor(private readonly app: App) {}
 
 	/**
-	 * Reconciles one filter folder against a complete OpenProject result set.
+	 * Reconciles one filter-group folder against its complete OpenProject result set.
 	 *
 	 * Existing anchored notes are updated, missing notes are created, and names
 	 * follow the configured template. Only configured mapping keys are managed;
@@ -25,25 +25,25 @@ export class NoteStore {
 	 * set are moved to Obsidian Trash after all returned work packages are
 	 * successfully applied, so a failed update cannot trigger a partial prune.
 	 *
-	 * @param filter Filter whose folder owns these notes.
+	 * @param filterGroup Group whose folder owns these notes.
 	 * @param workPackages Complete, paginated result for this filter.
 	 * @param settings Current mappings, anchor, filename template, and metadata.
 	 * @returns Counts of created, updated, renamed, and trashed notes.
 	 * @throws If the folder is unsafe, IDs are ambiguous, or a vault operation fails.
 	 */
 	async reconcile(
-		filter: SyncFilterRule,
+		filterGroup: SyncFilterGroup,
 		workPackages: OpenProjectWorkPackage[],
 		settings: OpenProjectSyncSettings,
 	): Promise<SyncCounts> {
-		const folder = normalizeFolderPath(filter.targetFolder);
+		const folder = normalizeFolderPath(filterGroup.targetFolder);
 		if (
 			!folder ||
 			folder.includes('\\') ||
 			folder.includes('\0') ||
 			folder.split('/').some((part) => !part || part === '.' || part === '..')
 		) {
-			throw new Error(`Filter "${filter.name}" has an invalid target folder.`);
+			throw new Error(`Filter group "${filterGroup.name}" has an invalid target folder.`);
 		}
 		await this.ensureFolder(folder);
 
@@ -69,7 +69,7 @@ export class NoteStore {
 		for (const workPackage of workPackages) {
 			if (seenIds.has(workPackage.id)) {
 				throw new Error(
-					`OpenProject returned work package ${workPackage.id} more than once for filter "${filter.name}".`,
+					`The OR result for filter group "${filterGroup.name}" contains work package ${workPackage.id} more than once.`,
 				);
 			}
 			seenIds.add(workPackage.id);

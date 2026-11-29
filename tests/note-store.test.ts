@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import type { App } from 'obsidian';
 import { DEFAULT_SETTINGS } from '../src/settings';
 import { NoteStore } from '../src/sync/note-store';
-import { OpenProjectWorkPackage, SyncFilterRule } from '../src/types';
+import { OpenProjectWorkPackage, SyncFilterGroup } from '../src/types';
 import { TFile, TFolder } from './obsidian-stub';
 
 interface FakeFile extends TFile {
@@ -83,19 +83,25 @@ function createFakeApp(): {
 	};
 }
 
-function makeFilter(folder = 'OpenProject/Assigned'): SyncFilterRule {
+function makeFilterGroup(folder = 'OpenProject/Assigned'): SyncFilterGroup {
 	return {
 		id: 'assigned',
 		name: 'Assigned',
 		enabled: true,
 		targetFolder: folder,
-		assignedToMe: true,
-		statusScope: 'open',
-		statusIds: [],
-		projectIds: [],
-		typeIds: [],
-		categoryIds: [],
-		customFiltersJson: '',
+		alternatives: [
+			{
+				id: 'assigned-alternative',
+				name: 'Assigned',
+				assignedToMe: true,
+				statusScope: 'open',
+				statusIds: [],
+				projectIds: [],
+				typeIds: [],
+				categoryIds: [],
+				customFiltersJson: '',
+			},
+		],
 	};
 }
 
@@ -148,7 +154,7 @@ void describe('NoteStore', () => {
 		const fake = createFakeApp();
 		const store = new NoteStore(fake.app);
 		const counts = await store.reconcile(
-			makeFilter(),
+			makeFilterGroup(),
 			[makeWorkPackage()],
 			makeSettings(),
 		);
@@ -168,14 +174,14 @@ void describe('NoteStore', () => {
 		const fake = createFakeApp();
 		const store = new NoteStore(fake.app);
 		const settings = makeSettings();
-		await store.reconcile(makeFilter(), [makeWorkPackage()], settings);
+		await store.reconcile(makeFilterGroup(), [makeWorkPackage()], settings);
 		const file = fake.files.get('OpenProject/Assigned/42 - Fix login.md');
 		assert.ok(file);
 		fake.frontmatter.get(file)!.Custom = 'keep me';
 		const writesBeforeRepeat = fake.getFrontmatterWriteCount();
 
 		const unchanged = await store.reconcile(
-			makeFilter(),
+			makeFilterGroup(),
 			[makeWorkPackage()],
 			settings,
 		);
@@ -189,7 +195,7 @@ void describe('NoteStore', () => {
 			});
 		changedPackage._links.status = { href: null };
 		const changed = await store.reconcile(
-			makeFilter(),
+			makeFilterGroup(),
 			[changedPackage],
 			settings,
 		);
@@ -205,7 +211,7 @@ void describe('NoteStore', () => {
 	void it('uses HTML conversion when raw Markdown is unavailable', async () => {
 		const fake = createFakeApp();
 		await new NoteStore(fake.app).reconcile(
-			makeFilter(),
+			makeFilterGroup(),
 			[
 				makeWorkPackage(7, 'HTML', {
 					format: 'html',
@@ -230,7 +236,7 @@ void describe('NoteStore', () => {
 		fake.frontmatter.set(unrelated, {});
 
 		await new NoteStore(fake.app).reconcile(
-			makeFilter(),
+			makeFilterGroup(),
 			[makeWorkPackage(42, 'Fix: login?')],
 			makeSettings(),
 		);
@@ -242,7 +248,7 @@ void describe('NoteStore', () => {
 	void it('prunes only anchored notes missing from the result set', async () => {
 		const fake = createFakeApp();
 		const store = new NoteStore(fake.app);
-		await store.reconcile(makeFilter(), [makeWorkPackage()], makeSettings());
+		await store.reconcile(makeFilterGroup(), [makeWorkPackage()], makeSettings());
 		const userFile = Object.assign(
 			new TFile('OpenProject/Assigned/meeting notes.md'),
 			{ content: 'unrelated' },
@@ -250,7 +256,7 @@ void describe('NoteStore', () => {
 		fake.files.set(userFile.path, userFile);
 		fake.frontmatter.set(userFile, { Title: 'Meeting notes' });
 
-		const counts = await store.reconcile(makeFilter(), [], makeSettings());
+		const counts = await store.reconcile(makeFilterGroup(), [], makeSettings());
 
 		assert.deepEqual(counts, { created: 0, updated: 0, renamed: 0, pruned: 1 });
 		assert.equal(fake.trashed.length, 1);
