@@ -4,7 +4,9 @@ import {
 	PluginSettingTab,
 	SecretComponent,
 	Setting,
+	SettingPage,
 	type SettingDefinitionItem,
+	type SettingDefinitionPage,
 } from 'obsidian';
 import type OpenProjectSyncPlugin from '../main';
 import {
@@ -31,6 +33,10 @@ type SettingControlKey =
 	| 'syncOnStartup'
 	| 'filenameTemplate'
 	| 'anchorProperty';
+
+// The runtime supports page IDs, but the installed Obsidian typings omit them.
+type SettingDefinitionPageWithId =
+	SettingDefinitionPage<SettingControlKey> & { id: string };
 
 export class OpenProjectSettingTab extends PluginSettingTab {
 	private readonly plugin: OpenProjectSyncPlugin;
@@ -140,20 +146,17 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 				],
 			},
 			{
-				type: 'group',
-				heading: 'Sync Filters',
-				items: [
-					{
-						name: 'Filter Configuration',
-						desc: 'Configure which work packages to sync and where their notes are stored.',
-						aliases: ['projects', 'statuses', 'categories', 'target folder'],
-						render: (setting) =>
-							this.renderDefinitionSection(setting, (container) =>
-								this.renderFiltersSection(container),
-							),
-					},
-				],
+				name: 'Sync Filters',
+				render: (setting) => {
+					setting
+						.setHeading()
+						.setName('Sync Filters')
+						.setDesc(
+							'Choose what to sync and where to save it. Each filter includes work packages matching any of its rules.',
+						);
+				},
 			},
+			this.getFilterListDefinition(),
 		];
 	}
 
@@ -455,181 +458,232 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		}
 	}
 
-	private renderFiltersSection(containerEl: HTMLElement): void {
-		new Setting(containerEl)
-			.setDesc(
-				'Each filter can include several OR options. All conditions in one option must match; matching any option includes the work package.',
-			)
-			.addButton((button) =>
-				button.setButtonText('Add Filter').onClick(async () => {
-					const nextIndex = this.plugin.settings.filterGroups.length + 1;
-					this.plugin.settings.filterGroups.push(
-						createDefaultFilterGroup(nextIndex),
+	private getFilterListDefinition(): SettingDefinitionItem<SettingControlKey> {
+		const filterGroups = this.plugin.settings.filterGroups;
+		const folderIssues = new Map(
+			validateFilterFolders(filterGroups).map((issue) => [
+				issue.filterGroupId,
+				issue.message,
+			]),
+		);
+
+		return {
+			type: 'list',
+			emptyState: 'No filters yet. Add a filter to choose what to sync.',
+			addItem: {
+				name: 'Add Filter',
+				action: () => {
+					filterGroups.push(
+						createDefaultFilterGroup(filterGroups.length + 1),
 					);
-					await this.plugin.saveSettings();
-					this.update();
-				}),
-			);
+					this.persistFilterListChanges();
+				},
+			},
+			onDelete: (index) => {
+				filterGroups.splice(index, 1);
+				this.persistFilterListChanges();
+			},
+			onReorder: (oldIndex, newIndex) => {
+				const [movedFilter] = filterGroups.splice(oldIndex, 1);
+				if (movedFilter) {
+					filterGroups.splice(newIndex, 0, movedFilter);
+					this.persistFilterListChanges();
+				}
+			},
+			items: filterGroups.map((filterGroup): SettingDefinitionPageWithId => {
+				const folderIssue = folderIssues.get(filterGroup.id);
 
-		const folderIssues = validateFilterFolders(
-			this.plugin.settings.filterGroups,
-		);
-		const issueByFilterId = new Map(
-			folderIssues.map((issue) => [issue.filterGroupId, issue.message]),
-		);
-
-		for (const filterGroup of this.plugin.settings.filterGroups) {
-			this.renderFilterGroup(
-				containerEl,
-				filterGroup,
-				issueByFilterId.get(filterGroup.id),
-			);
-		}
+				return {
+					type: 'page',
+					id: `filter-${filterGroup.id}`,
+					name: filterGroup.name.trim() || 'Untitled Filter',
+					desc: filterGroup.targetFolder || 'No target folder set',
+					displayValue: filterGroup.enabled ? 'Enabled' : 'Disabled',
+					status:
+						folderIssue || filterGroup.alternatives.length === 0
+							? 'warning'
+							: null,
+					items: this.getFilterPageItems(filterGroup),
+				};
+			}),
+		};
 	}
 
-	private renderFilterGroup(
-		containerEl: HTMLElement,
+	private getFilterPageItems(
 		filterGroup: SyncFilterGroup,
-		folderIssue?: string,
-	): void {
-		const cardEl = containerEl.createDiv({ cls: 'openproject-filter-card' });
-
-		const headerSetting = new Setting(cardEl)
-			.setHeading()
-			.setName(filterGroup.name.trim() || 'Untitled filter');
-
-		headerSetting.addToggle((toggle) =>
-			toggle
-				.setTooltip('Enable or disable this filter')
-				.setValue(filterGroup.enabled)
-				.onChange(async (value) => {
-					filterGroup.enabled = value;
-					await this.plugin.saveSettings();
-					this.update();
-				}),
-		);
-
-		headerSetting.addExtraButton((button) =>
-			button
-				.setIcon('trash')
-				.setTooltip('Delete Filter')
-				.onClick(async () => {
-					this.plugin.settings.filterGroups =
-						this.plugin.settings.filterGroups.filter(
-							(group) => group.id !== filterGroup.id,
-						);
-					await this.plugin.saveSettings();
-					this.update();
-				}),
-		);
-
-		if (folderIssue) {
-			cardEl.createDiv({
-				cls: 'openproject-filter-warning',
-				text: folderIssue,
-			});
-		}
-
-		new Setting(cardEl)
-			.setName('Filter Name')
-			.setDesc('Name for this filter, including all of its OR options.')
-			.addText((text) =>
-				text
-					.setPlaceholder('e.g. Tasks for my teams')
-					.setValue(filterGroup.name)
-					.onChange(async (value) => {
-						filterGroup.name = value;
-						await this.plugin.saveSettings();
-						headerSetting.setName(value.trim() || 'Untitled filter');
-					}),
-			);
-
-		new Setting(cardEl)
-			.setName('Target Folder')
-			.setDesc('Vault folder where notes matching any OR option will be saved.')
-			.addText((text) =>
-				text
-					.setPlaceholder('OpenProject/Tasks')
-					.setValue(filterGroup.targetFolder)
-					.onChange(async (value) => {
-						filterGroup.targetFolder = value;
-						await this.plugin.saveSettings();
-					}),
-			);
-
-		new Setting(cardEl)
-			.setName('OR Options')
-			.setDesc(
-				'All conditions within an option must match. A work package is included if it matches any option.',
-			)
-			.addButton((button) =>
-				button.setButtonText('Add OR Option').onClick(async () => {
-					const nextIndex = filterGroup.alternatives.length + 1;
-					const first = filterGroup.alternatives[0];
-					const alternative = first
-						? {
-								...first,
-								id: `filter-rule-${Date.now()}-${nextIndex}`,
-								name: `Alternative ${nextIndex}`,
-								statusIds: [...first.statusIds],
-								projectIds: [...first.projectIds],
-								typeIds: [...first.typeIds],
-								categoryIds: [...first.categoryIds],
-							}
-						: createDefaultFilterRule(nextIndex);
-					filterGroup.alternatives.push(alternative);
-					await this.plugin.saveSettings();
-					this.update();
-				}),
-			);
-
-		for (let index = 0; index < filterGroup.alternatives.length; index++) {
-			const alternative = filterGroup.alternatives[index];
-			if (!alternative) continue;
-			this.renderFilterAlternative(
-				cardEl,
-				filterGroup,
-				alternative,
-				index,
-			);
-		}
-	}
-
-	private renderFilterAlternative(
-		groupEl: HTMLElement,
-		filterGroup: SyncFilterGroup,
-		alternative: SyncFilterRule,
-		index: number,
-	): void {
-		const alternativeEl = groupEl.createDiv({
-			cls: 'openproject-filter-alternative',
-		});
-		const alternativeHeader = new Setting(alternativeEl)
-			.setHeading()
-			.setName(`OR Option ${index + 1}`)
-			.setDesc('Every condition in this option must match.');
-		if (filterGroup.alternatives.length > 1) {
-			alternativeHeader.addExtraButton((button) =>
-				button
-					.setIcon('trash')
-					.setTooltip('Remove OR Option')
-					.onClick(async () => {
-						filterGroup.alternatives =
-							filterGroup.alternatives.filter(
-								(rule) => rule.id !== alternative.id,
+	): SettingDefinitionItem<SettingControlKey>[] {
+		return [
+			{
+				name: 'Enable Filter',
+				desc: 'Include this filter when syncing all filters.',
+				render: (setting) => {
+					setting.addToggle((toggle) =>
+						toggle
+							.setValue(filterGroup.enabled)
+							.onChange(async (enabled) => {
+								filterGroup.enabled = enabled;
+								await this.plugin.saveSettings();
+								this.update();
+							}),
+					);
+				},
+			},
+			{
+				name: 'Filter Name',
+				render: (setting) => {
+					setting.addText((text) =>
+						text
+							.setPlaceholder('e.g. Tasks for my teams')
+							.setValue(filterGroup.name)
+							.onChange(async (name) => {
+								filterGroup.name = name;
+								await this.plugin.saveSettings();
+								this.update();
+							}),
+					);
+				},
+			},
+			{
+				name: 'Target Folder',
+				desc: 'Vault folder where notes matching any OR rule will be saved.',
+				render: (setting) => {
+					setting.addText((text) =>
+						text
+							.setPlaceholder('OpenProject/Tasks')
+							.setValue(filterGroup.targetFolder)
+							.onChange(async (folder) => {
+								filterGroup.targetFolder = folder;
+								await this.plugin.saveSettings();
+								this.update();
+							}),
+					);
+				},
+			},
+			{
+				type: 'list',
+				heading: 'Match Any of These Rules',
+				emptyState: 'No rules yet. Add a rule to make this filter usable.',
+				addItem: {
+					name: 'Add Rule',
+					action: () => {
+						const nextIndex = filterGroup.alternatives.length + 1;
+						const first = filterGroup.alternatives[0];
+						const alternative = first
+							? {
+									...first,
+									id: `filter-rule-${Date.now()}-${nextIndex}`,
+									name: `Alternative ${nextIndex}`,
+									statusIds: [...first.statusIds],
+									projectIds: [...first.projectIds],
+									typeIds: [...first.typeIds],
+									categoryIds: [...first.categoryIds],
+								}
+							: createDefaultFilterRule(nextIndex);
+						filterGroup.alternatives.push(alternative);
+						this.persistFilterListChanges();
+					},
+				},
+				onDelete: (index) => {
+					filterGroup.alternatives.splice(index, 1);
+					this.persistFilterListChanges();
+				},
+				onReorder: (oldIndex, newIndex) => {
+					const [movedAlternative] = filterGroup.alternatives.splice(
+						oldIndex,
+						1,
+					);
+					if (movedAlternative) {
+						filterGroup.alternatives.splice(newIndex, 0, movedAlternative);
+						this.persistFilterListChanges();
+					}
+				},
+				items: filterGroup.alternatives.map(
+					(alternative): SettingDefinitionPageWithId => ({
+						type: 'page',
+						id: `filter-rule-${alternative.id}`,
+						name: this.summarizeFilterRule(alternative),
+						page: () => {
+							let page: FilterRuleSettingPage;
+							page = new FilterRuleSettingPage(
+								'Edit Filter Rule',
+								(containerEl) =>
+									this.renderFilterCriteria(
+										containerEl,
+										alternative,
+										() => {
+											page.display();
+											this.update();
+										},
+									),
+								() => this.update(),
 							);
-						await this.plugin.saveSettings();
-						this.update();
+							return page;
+						},
 					}),
+				),
+			},
+		];
+	}
+
+	private summarizeFilterRule(rule: SyncFilterRule): string {
+		const cache = this.plugin.settings.cachedMetadata;
+		const parts: string[] = [];
+		const getNames = (
+			ids: number[],
+			items: Array<{ id: number; name: string }>,
+		): string[] =>
+			ids.map((id) => items.find((item) => item.id === id)?.name ?? `ID ${id}`);
+
+		const projects = getNames(rule.projectIds, cache.projects);
+		if (projects.length > 0) {
+			parts.push(
+				`${projects.length === 1 ? 'Project' : 'Projects'}: ${projects.join(', ')}`,
 			);
 		}
 
-		this.renderFilterCriteria(alternativeEl, alternative);
+		const types = getNames(rule.typeIds, cache.types);
+		if (types.length > 0) parts.push(`Types: ${types.join(', ')}`);
+
+		const categories = getNames(rule.categoryIds, cache.categories);
+		if (categories.length > 0) {
+			parts.push(`Categories: ${categories.join(', ')}`);
+		}
+
+		if (rule.statusScope === 'open') {
+			parts.push('Open Only');
+		} else if (rule.statusScope === 'closed') {
+			parts.push('Closed Only');
+		} else if (rule.statusScope === 'custom') {
+			const statuses = getNames(rule.statusIds, cache.statuses);
+			parts.push(
+				statuses.length > 0
+					? `Statuses: ${statuses.join(', ')}`
+					: 'No Statuses Selected',
+			);
+		}
+
+		if (rule.assignedToMe) parts.push('Assigned to Me');
+		if (rule.customFiltersJson.trim()) parts.push('Custom API Conditions');
+
+		return parts.length > 0 ? parts.join(' · ') : 'All Work Packages';
+	}
+
+	private persistFilterListChanges(): void {
+		void this.plugin.saveSettings().then(
+			() => this.update(),
+			(error: unknown) => {
+				const message =
+					error instanceof Error ? error.message : 'Unknown error';
+				new Notice(`Failed to save filter changes: ${message}`);
+				this.update();
+			},
+		);
 	}
 
 	private renderFilterCriteria(
 		cardEl: HTMLElement,
 		filter: SyncFilterRule,
+		refreshPage: () => void,
 	): void {
 		const cache = this.plugin.settings.cachedMetadata;
 
@@ -655,9 +709,11 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 					);
 				}
 				void this.plugin.saveSettings().then(() => {
-					this.update();
+					refreshPage();
 				});
 			},
+			undefined,
+			refreshPage,
 		);
 
 		new Setting(cardEl)
@@ -682,7 +738,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 					.onChange(async (value) => {
 						filter.statusScope = value as FilterStatusScope;
 						await this.plugin.saveSettings();
-						this.update();
+						refreshPage();
 					}),
 			);
 
@@ -692,6 +748,9 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 				'Statuses',
 				cache.statuses.map((s) => ({ id: s.id, label: s.name })),
 				filter.statusIds,
+				undefined,
+				undefined,
+				refreshPage,
 			);
 		}
 
@@ -701,6 +760,9 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 			'Types',
 			relevantTypes.map((t) => ({ id: t.id, label: t.name })),
 			filter.typeIds,
+			undefined,
+			undefined,
+			refreshPage,
 		);
 
 		const relevantCategories =
@@ -722,6 +784,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 			filter.projectIds.length === 1
 				? undefined
 				: 'Category filters require exactly one selected project. Select one project or clear the category selection.',
+			refreshPage,
 		);
 
 		new Setting(cardEl)
@@ -747,6 +810,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		selectedIds: number[],
 		onChanged?: () => void,
 		emptyDescription?: string,
+		refreshPage: () => void = () => this.update(),
 	): void {
 		const setting = new Setting(containerEl).setName(label);
 
@@ -765,7 +829,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 							onChanged();
 						} else {
 							await this.plugin.saveSettings();
-							this.update();
+							refreshPage();
 						}
 					}),
 				);
@@ -794,7 +858,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 					if (onChanged) {
 						onChanged();
 					} else {
-						void this.plugin.saveSettings().then(() => this.update());
+						void this.plugin.saveSettings().then(refreshPage);
 					}
 				}
 			});
@@ -809,7 +873,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 						if (onChanged) {
 							onChanged();
 						} else {
-							void this.plugin.saveSettings().then(() => this.update());
+							void this.plugin.saveSettings().then(refreshPage);
 						}
 					});
 			});
@@ -834,13 +898,32 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 						if (onChanged) {
 							onChanged();
 						} else {
-							void this.plugin
-								.saveSettings()
-								.then(() => this.update());
+							void this.plugin.saveSettings().then(refreshPage);
 						}
 					}
 				});
 			}
 		}
+	}
+}
+
+class FilterRuleSettingPage extends SettingPage {
+	constructor(
+		title: string,
+		private readonly renderFilter: (containerEl: HTMLElement) => void,
+		private readonly onHide: () => void,
+	) {
+		super();
+		this.title = title;
+	}
+
+	display(): void {
+		this.containerEl.empty();
+		this.renderFilter(this.containerEl);
+	}
+
+	hide(): void {
+		super.hide();
+		this.onHide();
 	}
 }
