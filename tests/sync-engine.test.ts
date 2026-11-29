@@ -108,7 +108,7 @@ void describe('SyncEngine', () => {
 		assert.deepEqual(reconciled, [[1, 2, 3]]);
 		assert.equal(result.status, 'partial');
 		assert.deepEqual(result.counts, oneCreated);
-		assert.equal(result.filters[1]?.error, 'Alternative "Alternative three" failed: API unavailable No notes in this group were reconciled or pruned.');
+		assert.equal(result.filters[1]?.error, 'OR option 1 failed: API unavailable No notes in this group were reconciled or pruned.');
 	});
 
 	void it('does not reconcile or prune a group when one alternative fails', async () => {

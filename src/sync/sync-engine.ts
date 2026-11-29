@@ -102,12 +102,18 @@ export class SyncEngine {
 				try {
 					const packagesById = new Map<number, OpenProjectWorkPackage>();
 					let alternativeError: string | null = null;
-					for (const alternative of filterGroup.alternatives) {
+					for (
+						let alternativeIndex = 0;
+						alternativeIndex < filterGroup.alternatives.length;
+						alternativeIndex++
+					) {
+						const alternative = filterGroup.alternatives[alternativeIndex];
+						if (!alternative) continue;
 						const packagesResult =
 							await this.client.fetchWorkPackages(alternative);
 						if (packagesResult.isFailure()) {
 							alternativeError =
-								`Alternative "${alternative.name}" failed: ${getErrorMessage(packagesResult.value)}`;
+								`OR option ${alternativeIndex + 1} failed: ${getErrorMessage(packagesResult.value)}`;
 							break;
 						}
 						for (const workPackage of packagesResult.getOrThrow()) {

@@ -57,12 +57,12 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 						},
 					},
 					{
-						name: 'API token',
+						name: 'API Token',
 						desc: 'Select or create a secret containing your OpenProject API token (My account → Access tokens).',
 						render: (setting) => this.renderApiTokenSetting(setting),
 					},
 					{
-						name: 'Test connection and refresh metadata',
+						name: 'Test Connection and Refresh Metadata',
 						desc: this.getMetadataDescription(),
 						aliases: ['projects', 'types', 'statuses', 'categories'],
 						render: (setting) => this.renderMetadataRefreshSetting(setting),
@@ -71,10 +71,10 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 			},
 			{
 				type: 'group',
-				heading: 'Sync behavior',
+				heading: 'Sync Behavior',
 				items: [
 					{
-						name: 'Sync from OpenProject to vault',
+						name: 'Sync From OpenProject to Vault',
 						desc: 'Pull matching work packages into their filter-group folders.',
 						control: {
 							type: 'toggle',
@@ -83,7 +83,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 						},
 					},
 					{
-						name: 'Periodic sync interval (minutes)',
+						name: 'Periodic Sync Interval (Minutes)',
 						desc: 'Set to 0 to disable automatic background syncing.',
 						control: {
 							type: 'number',
@@ -94,7 +94,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 						},
 					},
 					{
-						name: 'Sync on startup',
+						name: 'Sync on Startup',
 						desc: 'Start a pull sync when the vault has finished loading.',
 						control: {
 							type: 'toggle',
@@ -103,7 +103,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 						},
 					},
 					{
-						name: 'Filename template',
+						name: 'Filename Template',
 						desc: 'Use {{id}} and {{subject}}. Invalid filename characters are replaced.',
 						control: {
 							type: 'text',
@@ -113,7 +113,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 						},
 					},
 					{
-						name: 'Anchor frontmatter property',
+						name: 'Anchor Frontmatter Property',
 						desc: 'Frontmatter property used to link notes to OpenProject work package IDs.',
 						control: {
 							type: 'text',
@@ -126,10 +126,10 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 			},
 			{
 				type: 'group',
-				heading: 'Attribute mapping',
+				heading: 'Attribute Mapping',
 				items: [
 					{
-						name: 'Mapping rules',
+						name: 'Mapping Rules',
 						desc: 'Configure how OpenProject attributes map to note frontmatter properties.',
 						aliases: ['frontmatter', 'transform', 'value map'],
 						render: (setting) =>
@@ -141,10 +141,10 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 			},
 			{
 				type: 'group',
-				heading: 'Sync filters',
+				heading: 'Sync Filters',
 				items: [
 					{
-						name: 'Filter configuration',
+						name: 'Filter Configuration',
 						desc: 'Configure which work packages to sync and where their notes are stored.',
 						aliases: ['projects', 'statuses', 'categories', 'target folder'],
 						render: (setting) =>
@@ -215,6 +215,14 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		}
 	}
 
+	private formatAttributeLabel(attribute: OpenProjectAttributeKey): string {
+		if (attribute === 'id') return 'ID';
+		if (attribute === 'url') return 'URL';
+		return attribute
+			.replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+			.replace(/^./, (firstLetter) => firstLetter.toUpperCase());
+	}
+
 	private renderApiTokenSetting(setting: Setting): void {
 		new SecretComponent(this.app, setting.controlEl)
 			.setValue(this.plugin.settings.apiKeySecretId)
@@ -235,7 +243,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		setting.setDesc(this.getMetadataDescription())
 			.addButton((button) =>
 				button
-					.setButtonText('Test & refresh')
+					.setButtonText('Test & Refresh')
 					.setCta()
 					.onClick(async () => {
 						button.setDisabled(true);
@@ -263,7 +271,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 							);
 						} finally {
 							button.setDisabled(false);
-							button.setButtonText('Test & refresh');
+							button.setButtonText('Test & Refresh');
 						}
 					}),
 			);
@@ -289,7 +297,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 
 		headingSetting
 			.addButton((btn) =>
-				btn.setButtonText('+ Add rule').onClick(async () => {
+				btn.setButtonText('+ Add Rule').onClick(async () => {
 					this.plugin.settings.mappings.push({
 						id: `rule-${Date.now()}`,
 						opAttribute: '' as OpenProjectAttributeKey,
@@ -302,7 +310,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 				}),
 			)
 			.addButton((btn) =>
-				btn.setButtonText('Reset to defaults').onClick(async () => {
+				btn.setButtonText('Reset to Defaults').onClick(async () => {
 					this.plugin.settings.mappings = [...DEFAULT_MAPPINGS];
 					await this.plugin.saveSettings();
 					this.update();
@@ -343,7 +351,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 
 		row.addDropdown((dropdown) => {
 			for (const attr of opAttributes) {
-				dropdown.addOption(attr, attr);
+				dropdown.addOption(attr, this.formatAttributeLabel(attr));
 			}
 			dropdown.setValue(rule.opAttribute).onChange(async (val) => {
 				rule.opAttribute = val as OpenProjectAttributeKey;
@@ -353,7 +361,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 
 		row.addText((text) =>
 			text
-				.setPlaceholder('frontmatter key')
+				.setPlaceholder('Frontmatter Key')
 				.setValue(rule.frontmatterKey)
 				.onChange(async (val) => {
 					rule.frontmatterKey = val.trim();
@@ -363,13 +371,13 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 
 		row.addDropdown((dropdown) => {
 			dropdown
-				.addOption('passthrough', 'As-is')
+				.addOption('passthrough', 'As-Is')
 				.addOption('date', 'Date (YYYY-MM-DD)')
 				.addOption('datetime', 'Date & Time (ISO)')
 				.addOption('transition_datetime', 'Transition Date & Time')
-				.addOption('duration_hours', 'Duration in hours')
-				.addOption('boolean_status', 'Is closed (boolean)')
-				.addOption('map', 'Custom value map')
+				.addOption('duration_hours', 'Duration in Hours')
+				.addOption('boolean_status', 'Is Closed (Boolean)')
+				.addOption('map', 'Custom Value Map')
 				.setValue(rule.transform)
 				.onChange(async (val) => {
 					rule.transform = val as ValueTransformType;
@@ -381,7 +389,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		row.addExtraButton((btn) =>
 			btn
 				.setIcon('trash')
-				.setTooltip('Delete mapping')
+				.setTooltip('Delete Mapping')
 				.onClick(async () => {
 					this.plugin.settings.mappings =
 						this.plugin.settings.mappings.filter((m) => m.id !== rule.id);
@@ -395,7 +403,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 				cls: 'openproject-value-map',
 			});
 			new Setting(tcContainer)
-				.setName('Trigger values')
+				.setName('Trigger Values')
 				.setDesc(
 					'Write the timestamp when the selected attribute equals any of these values (OR logic, case-insensitive). ' +
 					'Enter comma-separated values, e.g. "Closed, Rejected".',
@@ -420,7 +428,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 				cls: 'openproject-value-map',
 			});
 			new Setting(mapContainer)
-				.setName('Value mapping table (JSON)')
+				.setName('Value Mapping Table (JSON)')
 				.setDesc('Format: {"OpenProject Value": "Note Value"}')
 				.addTextArea((area) =>
 					area
@@ -450,10 +458,10 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 	private renderFiltersSection(containerEl: HTMLElement): void {
 		new Setting(containerEl)
 			.setDesc(
-				'Each group syncs the union of its alternatives (OR) into one folder. Criteria within an alternative are combined (AND).',
+				'Each filter can include several OR options. All conditions in one option must match; matching any option includes the work package.',
 			)
 			.addButton((button) =>
-				button.setButtonText('Add filter group').onClick(async () => {
+				button.setButtonText('Add Filter').onClick(async () => {
 					const nextIndex = this.plugin.settings.filterGroups.length + 1;
 					this.plugin.settings.filterGroups.push(
 						createDefaultFilterGroup(nextIndex),
@@ -488,16 +496,11 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 
 		const headerSetting = new Setting(cardEl)
 			.setHeading()
-			.setName(filterGroup.name.trim() || 'Untitled filter group')
-			.setDesc(
-				filterGroup.enabled
-					? `Syncing ${filterGroup.alternatives.length} OR alternatives to "${filterGroup.targetFolder || '(no folder)'}"`
-					: 'Filter group is disabled',
-			);
+			.setName(filterGroup.name.trim() || 'Untitled filter');
 
 		headerSetting.addToggle((toggle) =>
 			toggle
-				.setTooltip('Enable or disable this filter group')
+				.setTooltip('Enable or disable this filter')
 				.setValue(filterGroup.enabled)
 				.onChange(async (value) => {
 					filterGroup.enabled = value;
@@ -509,7 +512,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		headerSetting.addExtraButton((button) =>
 			button
 				.setIcon('trash')
-				.setTooltip('Delete filter group')
+				.setTooltip('Delete Filter')
 				.onClick(async () => {
 					this.plugin.settings.filterGroups =
 						this.plugin.settings.filterGroups.filter(
@@ -528,8 +531,8 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		}
 
 		new Setting(cardEl)
-			.setName('Group name')
-			.setDesc('Descriptive label for this OR group.')
+			.setName('Filter Name')
+			.setDesc('Name for this filter, including all of its OR options.')
 			.addText((text) =>
 				text
 					.setPlaceholder('e.g. Tasks for my teams')
@@ -537,13 +540,13 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 					.onChange(async (value) => {
 						filterGroup.name = value;
 						await this.plugin.saveSettings();
-						headerSetting.setName(value.trim() || 'Untitled filter group');
+						headerSetting.setName(value.trim() || 'Untitled filter');
 					}),
 			);
 
 		new Setting(cardEl)
-			.setName('Target folder')
-			.setDesc('Vault folder shared by all alternatives in this group.')
+			.setName('Target Folder')
+			.setDesc('Vault folder where notes matching any OR option will be saved.')
 			.addText((text) =>
 				text
 					.setPlaceholder('OpenProject/Tasks')
@@ -551,21 +554,16 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 					.onChange(async (value) => {
 						filterGroup.targetFolder = value;
 						await this.plugin.saveSettings();
-						headerSetting.setDesc(
-							filterGroup.enabled
-								? `Syncing ${filterGroup.alternatives.length} OR alternatives to "${value.trim() || '(no folder)'}"`
-								: 'Filter group is disabled',
-						);
 					}),
 			);
 
 		new Setting(cardEl)
-			.setName('Alternative filters')
+			.setName('OR Options')
 			.setDesc(
-				'Work packages matching any alternative are synced. Add alternatives to combine different queries with OR.',
+				'All conditions within an option must match. A work package is included if it matches any option.',
 			)
 			.addButton((button) =>
-				button.setButtonText('Add alternative').onClick(async () => {
+				button.setButtonText('Add OR Option').onClick(async () => {
 					const nextIndex = filterGroup.alternatives.length + 1;
 					const first = filterGroup.alternatives[0];
 					const alternative = first
@@ -608,13 +606,13 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		});
 		const alternativeHeader = new Setting(alternativeEl)
 			.setHeading()
-			.setName(alternative.name.trim() || `Alternative ${index + 1}`)
-			.setDesc('Criteria in this alternative are combined with AND.');
+			.setName(`OR Option ${index + 1}`)
+			.setDesc('Every condition in this option must match.');
 		if (filterGroup.alternatives.length > 1) {
 			alternativeHeader.addExtraButton((button) =>
 				button
 					.setIcon('trash')
-					.setTooltip('Remove alternative')
+					.setTooltip('Remove OR Option')
 					.onClick(async () => {
 						filterGroup.alternatives =
 							filterGroup.alternatives.filter(
@@ -625,21 +623,6 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 					}),
 			);
 		}
-
-		new Setting(alternativeEl)
-			.setName('Alternative name')
-			.addText((text) =>
-				text
-					.setPlaceholder(`Alternative ${index + 1}`)
-					.setValue(alternative.name)
-					.onChange(async (value) => {
-						alternative.name = value;
-						await this.plugin.saveSettings();
-						alternativeHeader.setName(
-							value.trim() || `Alternative ${index + 1}`,
-						);
-					}),
-			);
 
 		this.renderFilterCriteria(alternativeEl, alternative);
 	}
@@ -678,7 +661,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		);
 
 		new Setting(cardEl)
-			.setName('Assigned to me')
+			.setName('Assigned to Me')
 			.setDesc('Only include work packages assigned to the authenticated user.')
 			.addToggle((toggle) =>
 				toggle.setValue(filter.assignedToMe).onChange(async (value) => {
@@ -688,13 +671,13 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(cardEl)
-			.setName('Status scope')
+			.setName('Status Scope')
 			.addDropdown((dropdown) =>
 				dropdown
-					.addOption('open', 'Open only')
-					.addOption('closed', 'Closed only')
-					.addOption('all', 'All statuses')
-					.addOption('custom', 'Custom status selection')
+					.addOption('open', 'Open Only')
+					.addOption('closed', 'Closed Only')
+					.addOption('all', 'All Statuses')
+					.addOption('custom', 'Custom Status Selection')
 					.setValue(filter.statusScope)
 					.onChange(async (value) => {
 						filter.statusScope = value as FilterStatusScope;
@@ -742,7 +725,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		);
 
 		new Setting(cardEl)
-			.setName('Custom filters JSON (optional)')
+			.setName('Custom Filters JSON (Optional)')
 			.setDesc(
 				'Additional OpenProject API v3 criteria for this alternative, e.g. [{"priority":{"operator":"=","values":["8"]}}].',
 			)
@@ -772,11 +755,11 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 				emptyDescription ??
 					(this.plugin.settings.cachedMetadata.lastFetchedAt
 						? 'No options available for the selected project(s).'
-						: 'Run "Test & refresh" above to load available options from OpenProject.'),
+						: 'Run "Test & Refresh" above to load available options from OpenProject.'),
 			);
 			if (selectedIds.length > 0) {
 				setting.addButton((button) =>
-					button.setButtonText('Clear selection').onClick(async () => {
+					button.setButtonText('Clear Selection').onClick(async () => {
 						selectedIds.length = 0;
 						if (onChanged) {
 							onChanged();
@@ -820,7 +803,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		if (selectedIds.length > 0) {
 			setting.addExtraButton((btn) => {
 				btn.setIcon('x')
-					.setTooltip('Clear all')
+					.setTooltip('Clear All')
 					.onClick(() => {
 						selectedIds.length = 0;
 						if (onChanged) {
