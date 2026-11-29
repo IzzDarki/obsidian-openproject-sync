@@ -1,4 +1,11 @@
-import { App, Notice, PluginSettingTab, SecretComponent, Setting } from 'obsidian';
+import {
+	App,
+	Notice,
+	PluginSettingTab,
+	SecretComponent,
+	Setting,
+	SettingDefinitionItem,
+} from 'obsidian';
 import type OpenProjectSyncPlugin from '../main';
 import {
 	createDefaultFilter,
@@ -21,6 +28,15 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 	constructor(app: App, plugin: OpenProjectSyncPlugin) {
 		super(app, plugin);
 		this.plugin = plugin;
+	}
+
+	/**
+	 * Keeps the imperative tab as the renderer for now. Returning no declarative
+	 * items preserves the `display()` fallback and compatibility with minAppVersion
+	 * 1.11.4, which predates Obsidian's settings-search API.
+	 */
+	getSettingDefinitions(): SettingDefinitionItem[] {
+		return [];
 	}
 
 	display(): void {

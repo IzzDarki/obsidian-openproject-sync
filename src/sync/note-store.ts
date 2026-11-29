@@ -7,9 +7,30 @@ import {
 	SyncFilterRule,
 } from '../types';
 
+/**
+ * Stores the Obsidian side of pull syncs.
+ *
+ * Work packages are matched to notes by the configured anchor property, never
+ * by filename. This lets a note be renamed without losing its OpenProject link.
+ */
 export class NoteStore {
 	constructor(private readonly app: App) {}
 
+	/**
+	 * Reconciles one filter folder against a complete OpenProject result set.
+	 *
+	 * Existing anchored notes are updated, missing notes are created, and names
+	 * follow the configured template. Only configured mapping keys are managed;
+	 * other frontmatter properties are left alone. Notes absent from the result
+	 * set are moved to Obsidian Trash after all returned work packages are
+	 * successfully applied, so a failed update cannot trigger a partial prune.
+	 *
+	 * @param filter Filter whose folder owns these notes.
+	 * @param workPackages Complete, paginated result for this filter.
+	 * @param settings Current mappings, anchor, filename template, and metadata.
+	 * @returns Counts of created, updated, renamed, and trashed notes.
+	 * @throws If the folder is unsafe, IDs are ambiguous, or a vault operation fails.
+	 */
 	async reconcile(
 		filter: SyncFilterRule,
 		workPackages: OpenProjectWorkPackage[],
@@ -26,6 +47,7 @@ export class NoteStore {
 		}
 		await this.ensureFolder(folder);
 
+		// Restrict both indexing and pruning to this filter's folder subtree.
 		const currentFiles = this.app.vault
 			.getMarkdownFiles()
 			.filter((file) => file.path.startsWith(`${folder}/`));
@@ -35,6 +57,7 @@ export class NoteStore {
 			const id = readWorkPackageId(frontmatter?.[settings.anchorProperty]);
 			if (id === null) continue;
 			if (filesById.has(id)) {
+				// Choosing one duplicate would risk updating or deleting the wrong note.
 				throw new Error(
 					`Multiple notes in "${folder}" have ${settings.anchorProperty} ${id}.`,
 				);
@@ -52,6 +75,7 @@ export class NoteStore {
 			seenIds.add(workPackage.id);
 		}
 
+		// Stable ordering makes filename collision choices repeatable across syncs.
 		const counts: SyncCounts = { created: 0, updated: 0, renamed: 0, pruned: 0 };
 		const orderedPackages = [...workPackages].sort((a, b) => a.id - b.id);
 		for (const workPackage of orderedPackages) {
@@ -68,6 +92,7 @@ export class NoteStore {
 				settings.cachedMetadata,
 				frontmatter,
 			);
+			// A user mapping must not be able to replace the identity anchor.
 			mapped[settings.anchorProperty] = workPackage.id;
 			const body = descriptionToMarkdown(workPackage);
 			const targetPath = await this.getTargetPath(
@@ -100,6 +125,7 @@ export class NoteStore {
 			}
 		}
 
+		// Prune last: any failed create, rename, or update exits before deletion.
 		for (const [id, file] of filesById) {
 			if (!seenIds.has(id)) {
 				await this.app.fileManager.trashFile(file);
@@ -109,6 +135,7 @@ export class NoteStore {
 		return counts;
 	}
 
+	/** Creates each missing folder segment and refuses to replace a file with a folder. */
 	private async ensureFolder(path: string): Promise<void> {
 		let current = '';
 		for (const part of path.split('/')) {
@@ -124,6 +151,10 @@ export class NoteStore {
 		}
 	}
 
+	/**
+	 * Builds the preferred path and adds the work-package ID when another vault
+	 * entry already uses that name. The current note may keep its own path.
+	 */
 	private async getTargetPath(
 		folder: string,
 		filename: string,
@@ -133,6 +164,7 @@ export class NoteStore {
 		const base = sanitizeFilename(filename) || `Work package ${id}`;
 		const preferred = `${folder}/${base}.md`;
 		const existing = this.app.vault.getAbstractFileByPath(preferred);
+		// Keep an existing note in place when possible; never overwrite another file.
 		if (!existing || (currentFile && existing === currentFile)) return preferred;
 
 		const withId = `${folder}/${base} (${id}).md`;
@@ -145,6 +177,10 @@ export class NoteStore {
 		}
 	}
 
+	/**
+	 * Replaces only the Markdown body, leaving the current YAML block untouched.
+	 * Returns false without writing when the description is already up to date.
+	 */
 	private async replaceBodyIfChanged(file: TFile, expectedBody: string): Promise<boolean> {
 		const content = await this.app.vault.cachedRead(file);
 		const offset = getBodyOffset(content);
@@ -156,12 +192,18 @@ export class NoteStore {
 		return true;
 	}
 
+	/**
+	 * Applies mapped keys through Obsidian's frontmatter processor.
+	 * Unmapped configured keys are removed, while unrelated and historical
+	 * transition properties remain intact.
+	 */
 	private async updateFrontmatter(
 		file: TFile,
 		existing: Record<string, unknown>,
 		mapped: Record<string, unknown>,
 		settings: OpenProjectSyncSettings,
 	): Promise<boolean> {
+		// Transition timestamps are historical markers; reopening a task must not erase them.
 		const transitionKeysToPreserve = new Set(
 			settings.mappings
 				.filter(
@@ -194,6 +236,7 @@ export class NoteStore {
 
 		let changed = false;
 
+		// Let Obsidian serialize frontmatter atomically while preserving unrelated keys.
 		await this.app.fileManager.processFrontMatter(file, (frontmatter) => {
 			const current = frontmatter as Record<string, unknown>;
 			for (const key of managedKeys) {
@@ -218,6 +261,10 @@ export class NoteStore {
 	}
 }
 
+/**
+ * Prefers OpenProject's Markdown source. Converts HTML only when no raw source
+ * exists, normalizes line endings, and gives non-empty descriptions one final newline.
+ */
 function descriptionToMarkdown(workPackage: OpenProjectWorkPackage): string {
 	const description = workPackage.description;
 	let markdown = '';
@@ -230,12 +277,14 @@ function descriptionToMarkdown(workPackage: OpenProjectWorkPackage): string {
 	return normalized ? `${normalized}\n` : '';
 }
 
+/** Expands the supported filename placeholders for one work package. */
 function renderFilename(template: string, workPackage: OpenProjectWorkPackage): string {
 	return template
 		.replaceAll('{{id}}', String(workPackage.id))
 		.replaceAll('{{subject}}', workPackage.subject);
 }
 
+/** Replaces path-invalid characters without interpreting subject text as a path. */
 function sanitizeFilename(filename: string): string {
 	const withoutControlCharacters = [...filename]
 		.map((character) =>
@@ -249,6 +298,7 @@ function sanitizeFilename(filename: string): string {
 		.trim();
 }
 
+/** Accepts only positive safe integer IDs from cached frontmatter. */
 function readWorkPackageId(value: unknown): number | null {
 	const id =
 		typeof value === 'number'
@@ -259,6 +309,7 @@ function readWorkPackageId(value: unknown): number | null {
 	return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
+/** Compares mapped values structurally so equivalent arrays/objects do not rewrite notes. */
 function valuesEqual(left: unknown, right: unknown): boolean {
 	if (Object.is(left, right)) return true;
 	try {
@@ -268,6 +319,10 @@ function valuesEqual(left: unknown, right: unknown): boolean {
 	}
 }
 
+/**
+ * Finds the string offset where Markdown body content begins.
+ * If the file has no valid YAML frontmatter block, its entire content is the body.
+ */
 function getBodyOffset(content: string): number {
 	const firstLineEnd = content.indexOf('\n');
 	const firstLine = (firstLineEnd === -1 ? content : content.slice(0, firstLineEnd))

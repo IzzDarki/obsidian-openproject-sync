@@ -16,6 +16,13 @@ export interface SyncStatusUpdate {
 	completedAt?: string;
 }
 
+/**
+ * Coordinates pull-only sync runs.
+ *
+ * Filters run sequentially because each owns a separate folder. A lock rejects
+ * overlapping manual, startup, or scheduled runs; an individual filter failure
+ * is recorded and does not prevent later filters from running.
+ */
 export class SyncEngine {
 	private running = false;
 
@@ -26,6 +33,16 @@ export class SyncEngine {
 		private readonly onStatusChange: (update: SyncStatusUpdate) => void = () => {},
 	) {}
 
+	/**
+	 * Syncs every enabled filter, or only the enabled filter with the given ID.
+	 *
+	 * Folder conflicts are rejected before contacting OpenProject, since two
+	 * filters writing overlapping trees could otherwise prune each other's notes.
+	 * A filter's notes are reconciled only after its complete API result succeeds.
+	 *
+	 * @param filterId Optional ID restricting this run to one enabled filter.
+	 * @returns Per-filter errors and aggregate counts, or a disabled/no-op status.
+	 */
 	async sync(filterId?: string): Promise<SyncRunResult> {
 		const startedAt = new Date().toISOString();
 		if (this.running) {
@@ -56,6 +73,7 @@ export class SyncEngine {
 			return result;
 		}
 
+		// Set the lock before the first awaited request so concurrent callers cannot race.
 		this.running = true;
 		this.onStatusChange({ status: 'running', message: 'Syncing OpenProject…' });
 		const filterResults: FilterSyncResult[] = [];
@@ -84,6 +102,7 @@ export class SyncEngine {
 						continue;
 					}
 
+					// The API client returns only after all pages have loaded successfully.
 					const counts = await this.noteStore.reconcile(
 						filter,
 						packagesResult.value as OpenProjectWorkPackage[],
@@ -111,6 +130,7 @@ export class SyncEngine {
 			emptyCounts(),
 		);
 		const failedCount = filterResults.filter((result) => result.error).length;
+		// Distinguish total failure from a partial run so UI can report useful status.
 		const status: SyncRunStatus =
 			failedCount === 0
 				? 'success'
@@ -149,6 +169,10 @@ export class SyncEngine {
 	}
 }
 
+/**
+ * Marks both filters invalid for any overlap; allowing either one to prune would
+ * make ownership of notes in the shared subtree ambiguous.
+ */
 function findFolderErrors(filters: SyncFilterRule[]): Map<string, string> {
 	const errors = new Map(
 		validateFilterFolders(filters).map((issue) => [issue.filterId, issue.message]),

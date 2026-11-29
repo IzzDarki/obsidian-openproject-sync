@@ -19,6 +19,7 @@ export default class OpenProjectSyncPlugin extends Plugin {
 	private isUnloading = false;
 
 	async onload(): Promise<void> {
+		// Restore settings first so the client, engine, and scheduler all use normalized values.
 		await this.loadSettings();
 
 		this.client = new OpenProjectClient({
@@ -45,6 +46,7 @@ export default class OpenProjectSyncPlugin extends Plugin {
 		this.updateAutoSyncInterval();
 		if (this.settings.syncOnStartup) {
 			this.app.workspace.onLayoutReady(() => {
+				// Defer startup network access until Obsidian has finished loading the vault.
 				if (!this.isUnloading) void this.runScheduledSync();
 			});
 		}
@@ -67,6 +69,10 @@ export default class OpenProjectSyncPlugin extends Plugin {
 		await this.saveData(this.settings);
 	}
 
+	/**
+	 * Applies the current interval immediately, including when changed in settings.
+	 * Obsidian also tracks the timer through registerInterval and clears it on unload.
+	 */
 	updateAutoSyncInterval(): void {
 		if (this.syncIntervalId !== null) {
 			window.clearInterval(this.syncIntervalId);
@@ -81,6 +87,10 @@ export default class OpenProjectSyncPlugin extends Plugin {
 		);
 	}
 
+	/**
+	 * Runs a user-requested sync and reports its outcome.
+	 * Scheduled runs use the status bar instead to avoid repeated interruption notices.
+	 */
 	async runManualSync(filterId?: string): Promise<void> {
 		const result = await this.syncEngine.sync(filterId);
 		if (result.status === 'already-running') {

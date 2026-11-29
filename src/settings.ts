@@ -165,6 +165,15 @@ export const DEFAULT_SETTINGS: OpenProjectSyncSettings = {
 	cachedMetadata: { ...EMPTY_METADATA_CACHE },
 };
 
+/**
+ * Builds a complete settings object from possibly older or incomplete plugin data.
+ *
+ * Top-level values from storage override defaults. The nested metadata cache is
+ * merged separately so newly added cache fields receive defaults too. Missing
+ * filter and mapping lists are restored, blank anchor/template values use their
+ * standard values, and an invalid or negative sync interval cannot disable the
+ * scheduler accidentally.
+ */
 export function normalizeSettings(
 	loaded: Partial<OpenProjectSyncSettings> | null,
 ): OpenProjectSyncSettings {
@@ -192,7 +201,11 @@ export function normalizeSettings(
 }
 
 /**
- * Normalizes a vault folder path (trims whitespace and leading/trailing slashes).
+ * Returns a canonical vault-relative folder path.
+ *
+ * Leading/trailing slashes and whitespace are removed, and repeated separators
+ * collapse to one slash so equivalent paths compare consistently in validation
+ * and reconciliation.
  */
 export function normalizeFolderPath(folder: string): string {
 	return folder.trim().replace(/^\/+|\/+$/g, '').replace(/\/+/g, '/');

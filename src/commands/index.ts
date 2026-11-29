@@ -2,6 +2,7 @@ import { FuzzySuggestModal, Notice } from 'obsidian';
 import type OpenProjectSyncPlugin from '../main';
 import type { SyncFilterRule } from '../types';
 
+/** Registers user-facing sync actions and the existing connection test command. */
 export function registerCommands(plugin: OpenProjectSyncPlugin): void {
 	plugin.addCommand({
 		id: 'sync-all-filters',
@@ -44,6 +45,7 @@ export function registerCommands(plugin: OpenProjectSyncPlugin): void {
 	});
 }
 
+/** Lets the user select one enabled filter without registering stale per-filter commands. */
 class FilterSyncModal extends FuzzySuggestModal<SyncFilterRule> {
 	constructor(
 		private readonly plugin: OpenProjectSyncPlugin,
