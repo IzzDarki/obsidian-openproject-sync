@@ -129,6 +129,33 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 						this.plugin.settings.autoSyncIntervalMinutes =
 							Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
 						await this.plugin.saveSettings();
+						this.plugin.updateAutoSyncInterval();
+					}),
+			);
+
+		new Setting(containerEl)
+			.setName('Sync on startup')
+			.setDesc('Start a pull sync when the vault has finished loading.')
+			.addToggle((toggle) =>
+				toggle
+					.setValue(this.plugin.settings.syncOnStartup)
+					.onChange(async (value) => {
+						this.plugin.settings.syncOnStartup = value;
+						await this.plugin.saveSettings();
+					}),
+			);
+
+		new Setting(containerEl)
+			.setName('Filename template')
+			.setDesc('Use {{id}} and {{subject}}. Invalid filename characters are replaced.')
+			.addText((text) =>
+				text
+					.setPlaceholder('{{id}} - {{subject}}')
+					.setValue(this.plugin.settings.filenameTemplate)
+					.onChange(async (value) => {
+						this.plugin.settings.filenameTemplate =
+							value.trim() || '{{id}} - {{subject}}';
+						await this.plugin.saveSettings();
 					}),
 			);
 

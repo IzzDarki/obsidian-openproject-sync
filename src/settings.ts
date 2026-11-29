@@ -165,11 +165,37 @@ export const DEFAULT_SETTINGS: OpenProjectSyncSettings = {
 	cachedMetadata: { ...EMPTY_METADATA_CACHE },
 };
 
+export function normalizeSettings(
+	loaded: Partial<OpenProjectSyncSettings> | null,
+): OpenProjectSyncSettings {
+	const settings = Object.assign({}, DEFAULT_SETTINGS, loaded);
+	settings.cachedMetadata = Object.assign(
+		{},
+		EMPTY_METADATA_CACHE,
+		loaded?.cachedMetadata,
+	);
+	settings.filters = Array.isArray(loaded?.filters)
+		? loaded.filters
+		: [...DEFAULT_SETTINGS.filters];
+	settings.mappings = Array.isArray(loaded?.mappings)
+		? loaded.mappings
+		: [...DEFAULT_SETTINGS.mappings];
+	settings.anchorProperty = settings.anchorProperty.trim() || 'openproject_id';
+	settings.filenameTemplate =
+		settings.filenameTemplate.trim() || DEFAULT_SETTINGS.filenameTemplate;
+	settings.autoSyncIntervalMinutes = Number.isFinite(
+		settings.autoSyncIntervalMinutes,
+	)
+		? Math.max(0, settings.autoSyncIntervalMinutes)
+		: DEFAULT_SETTINGS.autoSyncIntervalMinutes;
+	return settings;
+}
+
 /**
  * Normalizes a vault folder path (trims whitespace and leading/trailing slashes).
  */
 export function normalizeFolderPath(folder: string): string {
-	return folder.trim().replace(/^\/+|\/+$/g, '');
+	return folder.trim().replace(/^\/+|\/+$/g, '').replace(/\/+/g, '/');
 }
 
 /**

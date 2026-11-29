@@ -1,16 +1,22 @@
-import { Plugin, requestUrl } from 'obsidian';
+import { Notice, Plugin, requestUrl } from 'obsidian';
 import { OpenProjectClient } from './api/openproject-client';
 import { registerCommands } from './commands';
 import {
-	DEFAULT_SETTINGS,
-	EMPTY_METADATA_CACHE,
 	OpenProjectSyncSettings,
+	normalizeSettings,
 } from './settings';
+import { NoteStore } from './sync/note-store';
+import { SyncEngine, SyncStatusUpdate } from './sync/sync-engine';
+import { SyncRunResult } from './types';
 import { OpenProjectSettingTab } from './ui/settings-tab';
 
 export default class OpenProjectSyncPlugin extends Plugin {
 	settings!: OpenProjectSyncSettings;
 	client!: OpenProjectClient;
+	syncEngine!: SyncEngine;
+	private statusBarEl!: HTMLElement;
+	private syncIntervalId: number | null = null;
+	private isUnloading = false;
 
 	async onload(): Promise<void> {
 		await this.loadSettings();
@@ -24,29 +30,99 @@ export default class OpenProjectSyncPlugin extends Plugin {
 			requester: (params) => requestUrl({ ...params, throw: false }),
 		});
 
+		this.statusBarEl = this.addStatusBarItem();
+		this.statusBarEl.setText('OpenProject sync ready');
+		this.syncEngine = new SyncEngine(
+			this.client,
+			new NoteStore(this.app),
+			() => this.settings,
+			(update) => this.updateSyncStatus(update),
+		);
 		registerCommands(this);
+		this.addRibbonIcon('refresh-cw', 'Sync OpenProject now', () => {
+			void this.runManualSync();
+		});
+		this.updateAutoSyncInterval();
+		if (this.settings.syncOnStartup) {
+			this.app.workspace.onLayoutReady(() => {
+				if (!this.isUnloading) void this.runScheduledSync();
+			});
+		}
 		this.addSettingTab(new OpenProjectSettingTab(this.app, this));
 	}
 
-	onunload(): void {}
+	onunload(): void {
+		this.isUnloading = true;
+		if (this.syncIntervalId !== null) {
+			window.clearInterval(this.syncIntervalId);
+		}
+	}
 
 	async loadSettings(): Promise<void> {
 		const loaded = (await this.loadData()) as Partial<OpenProjectSyncSettings> | null;
-		this.settings = Object.assign({}, DEFAULT_SETTINGS, loaded);
-		this.settings.cachedMetadata = Object.assign(
-			{},
-			EMPTY_METADATA_CACHE,
-			loaded?.cachedMetadata,
-		);
-		if (!Array.isArray(this.settings.filters)) {
-			this.settings.filters = [...DEFAULT_SETTINGS.filters];
-		}
-		if (!Array.isArray(this.settings.mappings)) {
-			this.settings.mappings = [...DEFAULT_SETTINGS.mappings];
-		}
+		this.settings = normalizeSettings(loaded);
 	}
 
 	async saveSettings(): Promise<void> {
 		await this.saveData(this.settings);
+	}
+
+	updateAutoSyncInterval(): void {
+		if (this.syncIntervalId !== null) {
+			window.clearInterval(this.syncIntervalId);
+			this.syncIntervalId = null;
+		}
+		const intervalMinutes = this.settings.autoSyncIntervalMinutes;
+		if (intervalMinutes <= 0) return;
+		this.syncIntervalId = this.registerInterval(
+			window.setInterval(() => {
+				void this.runScheduledSync();
+			}, intervalMinutes * 60_000),
+		);
+	}
+
+	async runManualSync(filterId?: string): Promise<void> {
+		const result = await this.syncEngine.sync(filterId);
+		if (result.status === 'already-running') {
+			new Notice('OpenProject sync is already running.');
+			return;
+		}
+		if (result.status === 'disabled') {
+			new Notice('OpenProject pull sync is disabled in settings.');
+			return;
+		}
+		if (result.status === 'no-filters') {
+			new Notice('No enabled OpenProject sync filters are available.');
+			return;
+		}
+		new Notice(this.describeSyncResult(result));
+	}
+
+	private async runScheduledSync(): Promise<void> {
+		if (this.isUnloading) return;
+		await this.syncEngine.sync();
+	}
+
+	private updateSyncStatus(update: SyncStatusUpdate): void {
+		if (update.status === 'running') {
+			this.statusBarEl.setText('Syncing OpenProject…');
+		} else if (update.completedAt) {
+			const label = update.status === 'success' ? 'Synced' : `Sync ${update.status}`;
+			this.statusBarEl.setText(
+				`${label} ${new Date(update.completedAt).toLocaleTimeString()}`,
+			);
+		} else if (update.status !== 'already-running') {
+			this.statusBarEl.setText(`Sync ${update.status}`);
+		}
+		this.statusBarEl.setAttr('title', update.message);
+	}
+
+	private describeSyncResult(result: SyncRunResult): string {
+		const { created, updated, renamed, pruned } = result.counts;
+		const summary = `OpenProject sync ${result.status}: ${created} created, ${updated} updated, ${renamed} renamed, ${pruned} pruned.`;
+		const errors = result.filters
+			.filter((filter) => filter.error)
+			.map((filter) => `${filter.filterName}: ${filter.error}`);
+		return errors.length ? `${summary} ${errors.join(' ')}` : summary;
 	}
 }

@@ -219,3 +219,34 @@ export interface AttributeMappingRule {
 	valueMap?: Record<string, string>;
 	fallback?: string;
 }
+
+export interface SyncCounts {
+	created: number;
+	updated: number;
+	renamed: number;
+	pruned: number;
+}
+
+export interface FilterSyncResult {
+	filterId: string;
+	filterName: string;
+	counts?: SyncCounts;
+	error?: string;
+}
+
+export type SyncRunStatus =
+	| 'running'
+	| 'success'
+	| 'partial'
+	| 'error'
+	| 'disabled'
+	| 'no-filters'
+	| 'already-running';
+
+export interface SyncRunResult {
+	status: Exclude<SyncRunStatus, 'running'>;
+	startedAt: string;
+	completedAt: string;
+	filters: FilterSyncResult[];
+	counts: SyncCounts;
+}

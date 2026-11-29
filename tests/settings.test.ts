@@ -6,6 +6,7 @@ import {
 	EMPTY_METADATA_CACHE,
 	getCategoriesForProjects,
 	getTypesForProjects,
+	normalizeSettings,
 	normalizeFolderPath,
 	validateFilterFolders,
 } from '../src/settings';
@@ -14,6 +15,23 @@ void describe('normalizeFolderPath', () => {
 	void it('trims whitespace and leading/trailing slashes', () => {
 		assert.equal(normalizeFolderPath(' /OpenProject/Assigned/ '), 'OpenProject/Assigned');
 		assert.equal(normalizeFolderPath('///Tasks///'), 'Tasks');
+		assert.equal(normalizeFolderPath('OpenProject//Assigned'), 'OpenProject/Assigned');
+	});
+});
+
+void describe('normalizeSettings', () => {
+	void it('fills missing milestone settings and clamps invalid sync intervals', () => {
+		const settings = normalizeSettings({
+			baseUrl: 'https://openproject.example',
+			autoSyncIntervalMinutes: -3,
+		});
+
+		assert.equal(settings.baseUrl, 'https://openproject.example');
+		assert.equal(settings.anchorProperty, 'openproject_id');
+		assert.equal(settings.filenameTemplate, '{{id}} - {{subject}}');
+		assert.equal(settings.autoSyncIntervalMinutes, 0);
+		assert.ok(Array.isArray(settings.filters));
+		assert.ok(Array.isArray(settings.mappings));
 	});
 });
 

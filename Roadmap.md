@@ -67,14 +67,14 @@ This roadmap outlines the architecture, design principles, and phased milestones
 ### Milestone 3 — Idempotent One-Way Sync (OpenProject → Obsidian) (`v0.3.0`)
 **Goal:** Complete end-to-end deterministic pull sync including Markdown descriptions, pruning, and periodic execution.
 
-- [ ] Implement deterministic note reconciliation per filter folder (`src/sync/note-store.ts`, `src/sync/pull-sync.ts`):
+- [x] Implement deterministic note reconciliation per filter folder (`src/sync/note-store.ts`, `src/sync/sync-engine.ts`):
   - Index existing notes in the filter's target folder by the `openproject_id` frontmatter anchor (via `MetadataCache`).
   - Create missing notes using a sanitized filename template (e.g., `{{id}} - {{subject}}`) and keep filenames synchronized if configured.
   - Update frontmatter atomically via `app.fileManager.processFrontMatter` (preserving the anchor ID and all mapped properties so output is independent of prior note state).
   - Convert OpenProject `description` (`description.raw` Markdown, with HTML-to-Markdown fallback via Obsidian's `htmlToMarkdown` when `raw` is unavailable) into the note body.
   - Trash/delete synced notes in the filter's folder whose `openproject_id` no longer exists in the filter's OpenProject result set (only deleting notes carrying the OpenProject anchor property so unrelated user files are untouched).
-- [ ] Add **periodic sync scheduler** (`autoSyncIntervalMinutes` via `this.registerInterval`), optional sync on Obsidian startup (`onLayoutReady`), and overlap/mutex protection so concurrent syncs cannot race.
-- [ ] Add commands (**Sync all filters now**, **Sync specific filter**) and a ribbon icon + status bar indicator showing last sync time/status.
+- [x] Add **periodic sync scheduler** (`autoSyncIntervalMinutes` via `this.registerInterval`), optional sync on Obsidian startup (`onLayoutReady`), and overlap/mutex protection so concurrent syncs cannot race.
+- [x] Add commands (**Sync all filters now**, **Sync specific filter**) and a ribbon icon + status bar indicator showing last sync time/status.
 
 ---
 

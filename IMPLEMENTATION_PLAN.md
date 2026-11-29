@@ -1,11 +1,11 @@
 # OpenProject Sync Plugin — Implementation Plan & Roadmap
 
-## Current Milestone: v0.1 (Publish-ready, read-only sync)
+## Current Milestone: v0.3.0 (Idempotent one-way sync)
 
-**Status:** Core architecture complete. Settings UI complete. Mapping system complete. Sync engine and note store need implementation (see Next Steps).
+**Status:** Milestone 3 from `Roadmap.md` is implemented: note reconciliation, filter orchestration, periodic/startup sync, commands, status feedback, and focused tests.
 
 > [!IMPORTANT]
-> **OpenProject is treated read-only in this milestone.** All push-sync UI and logic is intentionally absent. Push direction (`Obsidian → OpenProject`) is planned for a future milestone. Keep this in mind when adding features — don't wire up any write endpoints yet.
+> **OpenProject remains read-only.** Push-sync UI and write endpoints are intentionally absent; reverse sync is planned for a future milestone.
 
 ---
 
@@ -20,7 +20,7 @@
 | `mapping/transformers.ts` | Pure transform functions: date, datetime, ISO duration ↔ hours |
 | `mapping/mapper.ts` | `extractOpAttribute`, `transformToObsidian`, `workPackageToFrontmatter` |
 | `sync/note-store.ts` | Indexes notes by `openproject_id`, creates/updates via `processFrontMatter`, prunes via `trashFile` |
-| `sync/sync-engine.ts` | Runs filters sequentially, overlap-locked, respects `pullEnabled`/`pushEnabled` |
+| `sync/sync-engine.ts` | Runs pull filters sequentially with overlap protection and folder validation |
 | `ui/settings-tab.ts` | Full settings UI (connection, filters, mappings, sync controls) |
 | `main.ts` | Minimal lifecycle: `onload`, `onunload`, `addCommand`, `registerInterval` |
 
@@ -91,36 +91,13 @@ All rules are `pull_only` (read-only milestone).
 
 ---
 
-## Next Steps (to reach publish-ready v0.1)
+## Completed sync implementation
 
 > [!IMPORTANT]
-> The sync engine and note store are the primary remaining work. Everything else (types, API client, mapping, settings UI) is implemented and tested.
+> Note reconciliation, the pull-only sync engine, lifecycle controls, and focused tests are complete. See `Roadmap.md` for current milestone definitions.
 
-### 1. Implement `sync/note-store.ts`
-- Index existing notes in a filter folder by scanning frontmatter for `openproject_id`.
-- **Create**: new file with `app.vault.create(path, body)` after building frontmatter.
-- **Update**: `app.fileManager.processFrontMatter(file, fn)` to merge frontmatter; replace body if description changed.
-- **Prune**: collect `openproject_id`s returned by API; any indexed note whose ID is absent → `app.fileManager.trashFile(file)`.
-- Filename template: `{{id}} - {{subject}}` (configurable via `settings.filenameTemplate`).
+## Remaining pre-publish checklist
 
-### 2. Implement `sync/sync-engine.ts`
-- Acquire an overlap lock (simple boolean flag) to prevent concurrent runs.
-- For each enabled filter: call API → map work packages → pass to note store.
-- Emit progress to status bar and a `Notice` on completion/error.
-- Respect `pullEnabled` / `pushEnabled` flags.
-
-### 3. Wire up `main.ts`
-- Register sync commands: **Sync now**, **Sync filter: [name]**.
-- `registerInterval` for periodic sync.
-- Optional startup sync (`syncOnStartup`).
-- Ribbon icon (refresh icon) triggering manual sync.
-- Status bar item showing last sync time or "Syncing…".
-
-### 4. Write integration tests
-- Note store: create, update (frontmatter merge), prune.
-- Sync engine: filter → API → store round-trip (mock API).
-
-### 5. Final pre-publish checklist
 - [ ] Bump `version` in `manifest.json` and `versions.json`.
 - [ ] Update LICENSE copyright holder (pre-existing lint warning).
 - [ ] Write `README.md` — setup instructions, mapping system explanation, `transition_datetime` usage example (Done/Cancelled pattern).
@@ -129,7 +106,9 @@ All rules are `pull_only` (read-only milestone).
 
 ---
 
-## Future Milestones (post v0.1)
+## Future feature notes
+
+> The milestone ordering below predates `Roadmap.md`; use that file as the source of truth for release milestone sequencing.
 
 ### Milestone 2 — Push sync (Obsidian → OpenProject)
 - Re-enable `both` direction in mapping rules.
@@ -148,7 +127,7 @@ All rules are `pull_only` (read-only milestone).
 ---
 
 ## Constraints & Non-negotiables
-- **No push sync UI or logic in v0.1** — keep it in mind architecturally but don't expose it.
+- **No push-sync UI or logic in the current pull-only milestone** — keep it in mind architecturally but don't expose it.
 - **No network calls without explicit user action or configured sync interval**.
 - **No telemetry, no remote code execution**.
 - All listeners/intervals registered via `this.register*` helpers for clean unload.
