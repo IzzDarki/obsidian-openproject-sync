@@ -1,29 +1,29 @@
 # OpenProject Sync
 
-OpenProject Sync pulls work packages from an OpenProject instance into an Obsidian vault. Configure filter groups to choose which work packages to sync and global mappings to choose how their attributes appear in note frontmatter.
+OpenProject Sync brings selected OpenProject work packages—such as tasks, bugs, and other project items—into your Obsidian vault as notes. Each time you sync, the plugin reads the latest information from OpenProject and creates or updates the matching notes in Obsidian.
 
-**Synchronization is one-way: OpenProject → Obsidian.** The plugin does not create or update work packages in OpenProject.
+**Sync goes in one direction only: OpenProject → Obsidian.** OpenProject remains unchanged: editing a note in Obsidian will not update its work package.
 
-## Features
+## What you can do
 
-- Sync multiple named filter groups into separate vault folders, with OR alternatives in each group.
-- Map work-package attributes into YAML frontmatter.
-- Use OpenProject's Markdown description as the note body, with HTML conversion as a fallback.
-- Keep notes linked to work packages with an `openproject_id` frontmatter property by default.
-- Run a manual sync, sync a selected filter group, or configure startup and periodic sync.
-- Move anchored notes to Obsidian Trash when they no longer match any alternative in their group. Unanchored notes are not pruned.
+- Choose which work packages to bring into Obsidian using filter groups.
+- Put each group’s notes in its own vault folder.
+- Combine several filters in one group, so a work package is included if it matches **any** of them.
+- Show work-package details as Obsidian note properties, and put the description in the note body.
+- Sync on demand, when Obsidian starts, or on a schedule.
+- Move a linked note to Obsidian Trash if its work package is deleted or no longer matches its group. Notes without the OpenProject ID property are left alone.
 
 ## Requirements
 
 - Obsidian 1.13.4 or newer.
-- An OpenProject account with permission to view the projects and work packages you want to sync.
-- An OpenProject API token.
+- An OpenProject account that can view the projects and work packages you want to sync.
+- A personal OpenProject API token.
 
 ## Install
 
 Once published to the community plugin catalog, install **OpenProject Sync** from **Settings → Community plugins**.
 
-To install a local build, run `npm ci` and `npm run build` from the repository root, then copy `main.js` and `manifest.json` (and `styles.css`, if present) into:
+To try a local build, run `npm ci` and `npm run build` from the repository root. Copy `main.js` and `manifest.json` (and `styles.css`, if present) into:
 
 ```text
 <Vault>/.obsidian/plugins/openproject-sync/
@@ -31,57 +31,58 @@ To install a local build, run `npm ci` and `npm run build` from the repository r
 
 Reload Obsidian and enable the plugin in **Settings → Community plugins**.
 
-## Configure the connection
+## Connect to OpenProject
 
 1. In OpenProject, open your user menu and select **My account → Access tokens**.
-2. Select **+ API token**, create a personal token, and copy its value.
+2. Select **+ API token**, create a personal token, and copy it.
 3. In Obsidian, open **Settings → Community plugins → OpenProject Sync**.
 4. Enter your OpenProject instance URL.
-5. Select or create a secret for the API token using the **API token** control, and store the copied value there. The token is stored through Obsidian's SecretStorage; the plugin settings keep only the secret reference.
-6. Select **Test & refresh** to verify the connection and load metadata for filter options.
+5. In the **API token** control, select or create a secret and paste the token. Obsidian stores the token securely; the plugin’s settings save only which secret to use.
+6. Select **Test & refresh**. This checks the connection and loads the projects and other choices used by the filters.
 
-The plugin authenticates with OpenProject API v3 using HTTP Basic authentication (`apikey:<token>`). Keep the token private and revoke it in OpenProject if it is exposed.
+The token lets the plugin read information your OpenProject account can already see. Keep it private, and revoke it in OpenProject if it is exposed.
 
-## Configure filters
+## Choose what to sync
 
-Add a filter group under **Sync filters** and configure its name and target folder. Each group contains one or more alternative filters:
+In **Sync filters**, create a **filter group** and choose a name and destination folder. A group can contain one or more alternative filters:
 
-- Criteria within an alternative (assigned-to-me, status, project, type, category, or custom API v3 filter JSON) are combined with **AND**.
-- Work packages matching **any** alternative are synced into the group's one target folder (**OR**).
-- Add alternatives to combine different queries without creating separate folder owners.
+- Inside one alternative, every selected condition must match. For example, a work package must be in the selected project **and** have the selected status.
+- Across alternatives, matching any one is enough. For example, one alternative could select open tasks in Project A, while another selects open tasks in Project B.
+- The group collects the results of its alternatives and puts them together in the same folder. A work package that matches more than one alternative still gets just one note in that group.
 
-Each enabled group needs a distinct, non-overlapping target folder so that note ownership and pruning remain unambiguous. Alternatives inside the same group intentionally share that folder. Category filters require exactly one selected project because OpenProject evaluates categories in project context.
+Each enabled group needs its own folder, and group folders must not overlap. This keeps it clear which group manages which notes. Alternatives within the same group intentionally share a folder. If an alternative uses a category, select exactly one project because OpenProject categories belong to a specific project.
 
-The **Sync specific filter group** command lets you choose one enabled group and runs all its alternatives. **Sync all filters now** and the ribbon button run all enabled groups.
+Use **Sync specific filter group** to run one group and all its alternatives. **Sync all filters now** and the ribbon button run every enabled group.
 
-## Configure mappings
+## Choose what appears in each note
 
-Mapping rules are global and apply to all filters. Each rule selects an OpenProject attribute, a frontmatter property name, and a transformation. Defaults include:
+Mapping rules decide which OpenProject details appear as Obsidian note properties. The rules are global, so they apply to notes from every filter group. The work-package description appears in the note body.
 
-| OpenProject value | Frontmatter property | Behavior |
+| OpenProject detail | Default note property | What is saved |
 |---|---|---|
-| Subject | `Title` | Copied as text |
-| Status | `Status` | Copied as text |
-| Project, type, priority, category, assignee | Corresponding properties | Copied as text |
-| Start date | `Planned` | Normalized date |
-| Due date | `Due` | Date and time |
-| Work-package URL | `OpenProject URL` | Copied as text |
-| Status transition | `Done` / `Cancelled` | Writes a timestamp for configured trigger values |
+| Subject | `Title` | The work-package title |
+| Status | `Status` | The status name |
+| Project, type, priority, category, assignee | Corresponding properties | The selected value’s name |
+| Start date | `Planned` | A date |
+| Due date | `Due` | A date and time |
+| Work-package URL | `OpenProject URL` | A link to the work package |
+| Status changes | `Done` / `Cancelled` | A timestamp when the status matches a configured value |
 
-Available transformations include as-is, custom value map, boolean status, duration in hours, date, date and time, and transition timestamp. Existing transition timestamps are preserved during later syncs.
+You can copy a value as-is, translate it with a custom value map, turn a status into a true/false property, convert a duration into hours, or format dates. Once written, a status-change timestamp is kept even if the work package later moves to another status.
 
-## Sync behavior
+## What happens during a sync
 
-- Sync is pull-only. Note edits are not sent to OpenProject.
-- Existing notes are matched by the configured anchor property, not by filename.
-- New filenames use `{{id}} - {{subject}}` by default. Invalid filename characters are sanitized, and unrelated notes are not overwritten.
-- When a work package no longer matches any alternative in its group or has been deleted, its anchored note in that group's folder is moved to Obsidian Trash. If any alternative query fails, the group is not reconciled or pruned in that run. This behavior applies only to notes carrying the configured anchor property.
-- Set the periodic sync interval to `0` to disable it. Startup sync is optional.
-- Sync status and manual results appear in Obsidian.
+- The plugin reads from OpenProject and updates notes in your vault. It never sends note edits back.
+- It identifies a note by its OpenProject ID property, not by its filename. This lets you rename a note without breaking the link.
+- New notes are named `{{id}} - {{subject}}` by default. If that name is already in use, the plugin chooses another name and leaves the existing file unchanged.
+- If a work package is deleted or no longer matches **any** alternative in its group, its linked note is moved to Obsidian Trash. Files without the OpenProject ID property are not removed.
+- If any alternative in a group fails to load, the plugin leaves that group’s notes alone for that sync. This avoids treating a temporary connection problem as a reason to remove notes.
+- Set the periodic sync interval to `0` to turn scheduled syncing off. Syncing when Obsidian starts is optional.
+- Sync progress and results appear in Obsidian.
 
 ## Privacy
 
-The plugin sends requests to the OpenProject instance you configure to test the connection, refresh metadata, and fetch work packages for your filters. It does not send note contents, does not upload vault data, and does not include telemetry.
+The plugin contacts only the OpenProject instance you configure. It checks the connection, loads project information for the filter controls, and reads work packages when you sync. It does not send note contents or other vault data, and it does not include telemetry.
 
 ## Development
 
@@ -95,16 +96,16 @@ npm run lint
 npm run build
 ```
 
-`npm run dev` watches TypeScript sources and rebuilds `main.js`. Tests use Node's built-in test runner with an Obsidian API stub. The production build type-checks and bundles the plugin. Generated `main.js` and test output are ignored by Git.
+`npm run dev` watches TypeScript sources and rebuilds `main.js`. Tests use Node’s built-in test runner with an Obsidian API stub. The production build type-checks and bundles the plugin. Generated `main.js` and test output are ignored by Git.
 
 ## Troubleshooting
 
-- **Connection fails:** check the instance URL, API token secret selection, and OpenProject permissions; then select **Test & refresh**.
-- **Projects or filter choices are missing:** refresh metadata and confirm the token can view those resources.
-- **A category filter is rejected:** select exactly one project or remove the category condition.
-- **A sync folder is rejected:** give each enabled group its own non-overlapping target folder; alternatives within one group share its folder.
-- **Changes do not appear in Obsidian:** run a manual sync and check the status bar or notice for group-specific errors.
+- **The connection fails:** check the instance URL, selected API token, and your OpenProject permissions. Then select **Test & refresh** again.
+- **Projects or filter choices are missing:** select **Test & refresh** to load them again, and check that your OpenProject account can view them.
+- **A category filter is rejected:** choose exactly one project for that alternative, or remove its category condition.
+- **A group’s folder is rejected:** choose a different folder that does not overlap another enabled group’s folder. Alternatives in the same group use the same folder.
+- **Notes do not seem up to date:** run a manual sync and check the status bar or notice for errors. If one alternative fails, the plugin skips updates and cleanup for that group.
 
 ## Releasing
 
-Update the plugin version in `manifest.json` and add its minimum Obsidian version to `versions.json` when preparing a release. Create a Git tag exactly matching that version, without a leading `v`. The GitHub release workflow builds the plugin and creates a draft release; attach or verify `main.js`, `manifest.json`, and `styles.css` if present before publishing.
+When preparing a release, update the plugin version in `manifest.json` and add its minimum Obsidian version to `versions.json`. Create a Git tag that exactly matches the version, without a leading `v`. The GitHub release workflow builds the plugin and creates a draft release. Before publishing, attach or verify `main.js`, `manifest.json`, and `styles.css` if present.
