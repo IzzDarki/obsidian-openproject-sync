@@ -141,7 +141,10 @@ export function buildWorkPackageFilters(
 		}
 		for (const item of parsed) {
 			if (item && typeof item === 'object' && !Array.isArray(item)) {
-				if ('category' in item && filter.projectIds.length !== 1) {
+				if (
+					('category' in item || 'category_id' in item) &&
+					filter.projectIds.length !== 1
+				) {
 					return failure(categoryScopeError());
 				}
 				entries.push(item as OpenProjectFilterEntry);
@@ -189,9 +192,9 @@ export class OpenProjectClient {
 			await Promise.all([
 				this.testConnection(),
 				this.fetchAllPages<OpenProjectProject>('/api/v3/projects'),
-				this.fetchAllPages<OpenProjectType>('/api/v3/types'),
-				this.fetchAllPages<OpenProjectStatus>('/api/v3/statuses'),
-				this.fetchAllPages<OpenProjectPriority>('/api/v3/priorities'),
+				this.fetchCollection<OpenProjectType>('/api/v3/types'),
+				this.fetchCollection<OpenProjectStatus>('/api/v3/statuses'),
+				this.fetchCollection<OpenProjectPriority>('/api/v3/priorities'),
 			]);
 
 		if (userRes.isFailure()) return failure(userRes.value as OpenProjectApiError);
@@ -201,7 +204,9 @@ export class OpenProjectClient {
 		if (prioritiesRes.isFailure()) return failure(prioritiesRes.value as OpenProjectApiError);
 
 		const user = userRes.value as OpenProjectUser;
-		const projects = projectsRes.value as OpenProjectProject[];
+		const projects = (projectsRes.value as OpenProjectProject[]).filter(
+			(project) => project._type === undefined || project._type === 'Project',
+		);
 		const types = typesRes.value as OpenProjectType[];
 		const statuses = statusesRes.value as OpenProjectStatus[];
 		const priorities = prioritiesRes.value as OpenProjectPriority[];
@@ -270,25 +275,24 @@ export class OpenProjectClient {
 	}
 
 	/**
-	 * Uses current workspace routes, falling back to deprecated project routes
-	 * when talking to older OpenProject servers that do not expose them yet.
+	 * Uses current workspace routes and falls back to deprecated project routes
+	 * on 404 for older OpenProject servers.
 	 */
 	private async fetchWorkspaceCollection<T>(
 		workspaceId: number,
 		resource: 'categories' | 'types',
 	): Promise<Result<T[], OpenProjectApiError>> {
-		const workspaceResult = await this.fetchAllPages<T>(
+		const workspaceResult = await this.fetchCollection<T>(
 			`/api/v3/workspaces/${workspaceId}/${resource}`,
 		);
 		if (
 			workspaceResult.isSuccess() ||
-			(workspaceResult.value as OpenProjectApiError).status !== 404 ||
-			resource === 'categories'
+			(workspaceResult.value as OpenProjectApiError).status !== 404
 		) {
 			return workspaceResult;
 		}
 
-		return this.fetchAllPages<T>(
+		return this.fetchCollection<T>(
 			`/api/v3/projects/${workspaceId}/${resource}`,
 		);
 	}
@@ -305,11 +309,12 @@ export class OpenProjectClient {
 		}
 
 		const filters = filtersResult.value as OpenProjectFilterEntry[];
-		const hasCategoryFilter = filters.some((entry) => 'category' in entry);
-		const extraParams: Record<string, string> = {};
-		if (filters.length > 0) {
-			extraParams.filters = JSON.stringify(filters);
-		}
+		const hasCategoryFilter = filters.some(
+			(entry) => 'category' in entry || 'category_id' in entry,
+		);
+		const extraParams: Record<string, string> = {
+			filters: JSON.stringify(filters),
+		};
 		if (hasCategoryFilter) {
 			const workspaceId = filter.projectIds[0];
 			if (workspaceId === undefined) {
@@ -377,6 +382,21 @@ export class OpenProjectClient {
 		}
 
 		return success(allElements);
+	}
+
+	/**
+	 * Fetches an unpaginated HAL collection without adding unsupported paging parameters.
+	 */
+	private async fetchCollection<T>(
+		path: string,
+	): Promise<Result<T[], OpenProjectApiError>> {
+		const result = await this.requestJson<OpenProjectCollection<T>>(path);
+		if (result.isFailure()) {
+			return failure(result.value as OpenProjectApiError);
+		}
+
+		const collection = result.value as OpenProjectCollection<T>;
+		return success(collection._embedded?.elements ?? []);
 	}
 
 	private async requestJson<T>(

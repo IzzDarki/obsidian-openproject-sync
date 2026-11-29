@@ -97,12 +97,15 @@ void describe('buildWorkPackageFilters', () => {
 void describe('OpenProjectClient', () => {
 	void it('loads project categories and types through workspace endpoints', async () => {
 		const paths: string[] = [];
+		const queryByPath = new Map<string, string>();
 		const client = new OpenProjectClient({
 			getBaseUrl: () => 'https://op.example.com',
 			getApiToken: () => 'token',
 			requester: async ({ url }) => {
-				const path = new URL(url).pathname;
+				const parsedUrl = new URL(url);
+				const path = parsedUrl.pathname;
 				paths.push(path);
+				queryByPath.set(path, parsedUrl.search);
 
 				if (path === '/api/v3/users/me') {
 					return { status: 200, text: '', json: { name: 'Alex' } };
@@ -110,7 +113,10 @@ void describe('OpenProjectClient', () => {
 
 				let elements: unknown[] = [];
 				if (path === '/api/v3/projects') {
-					elements = [{ id: 11, identifier: 'demo', name: 'Demo' }];
+					elements = [
+						{ id: 11, _type: 'Project', identifier: 'demo', name: 'Demo' },
+						{ id: 22, _type: 'Program', identifier: 'program', name: 'Program' },
+					];
 				} else if (path === '/api/v3/workspaces/11/categories') {
 					elements = [{ id: 5, name: 'Feature' }];
 				} else if (path === '/api/v3/workspaces/11/types') {
@@ -139,9 +145,23 @@ void describe('OpenProjectClient', () => {
 			result.getOrThrow().categories.map((category) => category.id),
 			[5],
 		);
+		assert.deepEqual(
+			result.getOrThrow().projects.map((project) => project.id),
+			[11],
+		);
 		assert.ok(paths.includes('/api/v3/workspaces/11/categories'));
 		assert.ok(paths.includes('/api/v3/workspaces/11/types'));
 		assert.ok(!paths.includes('/api/v3/projects/11/categories'));
+		assert.ok(!paths.includes('/api/v3/workspaces/22/categories'));
+		for (const path of [
+			'/api/v3/types',
+			'/api/v3/statuses',
+			'/api/v3/priorities',
+			'/api/v3/workspaces/11/categories',
+			'/api/v3/workspaces/11/types',
+		]) {
+			assert.equal(queryByPath.get(path), '');
+		}
 	});
 
 	void it('keeps metadata refresh successful when category loading returns a server error', async () => {
@@ -193,7 +213,7 @@ void describe('OpenProjectClient', () => {
 		);
 	});
 
-	void it('avoids the deprecated category route and falls back for types on workspace 404s', async () => {
+	void it('falls back to deprecated project metadata routes when workspace routes return 404', async () => {
 		const paths: string[] = [];
 		const client = new OpenProjectClient({
 			getBaseUrl: () => 'https://op.example.com',
@@ -223,6 +243,8 @@ void describe('OpenProjectClient', () => {
 				let elements: unknown[] = [];
 				if (path === '/api/v3/projects') {
 					elements = [{ id: 11, identifier: 'demo', name: 'Demo' }];
+				} else if (path === '/api/v3/projects/11/categories') {
+					elements = [{ id: 5, name: 'Feature' }];
 				} else if (path === '/api/v3/projects/11/types') {
 					elements = [{ id: 2, name: 'Task' }];
 				}
@@ -245,7 +267,7 @@ void describe('OpenProjectClient', () => {
 		const result = await client.fetchMetadata();
 
 		assert.equal(result.isSuccess(), true);
-		assert.ok(!paths.includes('/api/v3/projects/11/categories'));
+		assert.ok(paths.includes('/api/v3/projects/11/categories'));
 		assert.ok(paths.includes('/api/v3/projects/11/types'));
 	});
 
@@ -343,6 +365,37 @@ void describe('OpenProjectClient', () => {
 		assert.equal(result.isSuccess(), true);
 		assert.ok(paths.includes('/api/v3/workspaces/11/work_packages'));
 		assert.ok(!paths.includes('/api/v3/work_packages'));
+	});
+
+	void it('sends an empty filter array instead of allowing the server default filter', async () => {
+		let filtersParam: string | null = null;
+		const client = new OpenProjectClient({
+			getBaseUrl: () => 'https://op.example.com',
+			getApiToken: () => 'token',
+			requester: async ({ url }) => {
+				filtersParam = new URL(url).searchParams.get('filters');
+				return {
+					status: 200,
+					text: '',
+					json: {
+						_type: 'Collection',
+						total: 0,
+						count: 0,
+						pageSize: 100,
+						offset: 1,
+						_embedded: { elements: [] },
+					},
+				};
+			},
+		});
+		const filter = createDefaultFilter(1);
+		filter.assignedToMe = false;
+		filter.statusScope = 'all';
+
+		const result = await client.fetchWorkPackages(filter);
+
+		assert.equal(result.isSuccess(), true);
+		assert.equal(filtersParam, '[]');
 	});
 
 	void it('uses a workspace-scoped endpoint for category filters in custom JSON', async () => {

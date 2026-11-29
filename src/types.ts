@@ -31,6 +31,8 @@ export interface OpenProjectUser {
  * OpenProject Project resource (/api/v3/projects).
  */
 export interface OpenProjectProject {
+	/** OpenProject 17+ may mix Program and Portfolio resources into /projects. */
+	_type?: string;
 	id: number;
 	identifier: string;
 	name: string;
