@@ -35,46 +35,15 @@ void describe('normalizeSettings', () => {
 		assert.ok(Array.isArray(settings.mappings));
 	});
 
-	void it('migrates existing flat filters into one-alternative groups', () => {
-		const settings = normalizeSettings({
-			filters: [
-				{
-					id: 'legacy-id',
-					name: 'Legacy filter',
-					enabled: false,
-					targetFolder: 'Legacy/Folder',
-					assignedToMe: true,
-					statusScope: 'closed',
-					statusIds: [4],
-					projectIds: [10],
-					typeIds: [2],
-					categoryIds: [],
-					customFiltersJson: '',
-				},
-			],
-		});
+	void it('defaults a missing date phase selection to all dates', () => {
+		const group = createDefaultFilterGroup(1);
+		const alternative = group.alternatives[0];
+		assert.ok(alternative);
+		Reflect.deleteProperty(alternative, 'dateScopes');
 
-		assert.deepEqual(settings.filterGroups, [
-			{
-				id: 'legacy-id',
-				name: 'Legacy filter',
-				enabled: false,
-				targetFolder: 'Legacy/Folder',
-				alternatives: [
-					{
-						id: 'legacy-id-alternative',
-						name: 'Legacy filter',
-						assignedToMe: true,
-						statusScope: 'closed',
-						statusIds: [4],
-						projectIds: [10],
-						typeIds: [2],
-						categoryIds: [],
-						customFiltersJson: '',
-					},
-				],
-			},
-		]);
+		const settings = normalizeSettings({ filterGroups: [group] });
+
+		assert.deepEqual(settings.filterGroups[0]?.alternatives[0]?.dateScopes, []);
 	});
 });
 

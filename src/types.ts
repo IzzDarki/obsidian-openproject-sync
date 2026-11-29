@@ -142,6 +142,12 @@ export interface OpenProjectMetadataCache {
 
 export type FilterStatusScope = 'open' | 'closed' | 'all' | 'custom';
 
+export type FilterDateScope =
+	| 'scheduled_today'
+	| 'scheduled_in_future'
+	| 'overdue'
+	| 'undated';
+
 /**
  * Raw OpenProject API v3 filter item, e.g. { status: { operator: "o", values: [] } }.
  */
@@ -159,6 +165,7 @@ export interface SyncFilterRule {
 	name: string;
 	assignedToMe: boolean;
 	statusScope: FilterStatusScope;
+	dateScopes: FilterDateScope[];
 	statusIds: number[];
 	projectIds: number[];
 	typeIds: number[];

@@ -22,15 +22,6 @@ export interface OpenProjectSyncSettings {
 	cachedMetadata: OpenProjectMetadataCache;
 }
 
-type LegacySyncFilterRule = SyncFilterRule & {
-	enabled?: boolean;
-	targetFolder?: string;
-};
-
-type LoadedOpenProjectSyncSettings = Partial<OpenProjectSyncSettings> & {
-	filters?: LegacySyncFilterRule[];
-};
-
 export const EMPTY_METADATA_CACHE: OpenProjectMetadataCache = {
 	lastFetchedAt: null,
 	currentUserName: null,
@@ -49,6 +40,7 @@ export function createDefaultFilterRule(index = 1): SyncFilterRule {
 		name: index === 1 ? 'Assigned to me' : `Alternative ${index}`,
 		assignedToMe: index === 1,
 		statusScope: 'open',
+		dateScopes: [],
 		statusIds: [],
 		projectIds: [],
 		typeIds: [],
@@ -181,6 +173,7 @@ export const DEFAULT_SETTINGS: OpenProjectSyncSettings = {
 					name: 'Assigned to me',
 					assignedToMe: true,
 					statusScope: 'open',
+					dateScopes: [],
 					statusIds: [],
 					projectIds: [],
 					typeIds: [],
@@ -195,18 +188,14 @@ export const DEFAULT_SETTINGS: OpenProjectSyncSettings = {
 };
 
 /**
- * Builds a complete settings object from possibly older or incomplete plugin data.
+ * Builds a complete settings object using defaults for unset top-level values.
  *
- * Top-level values from storage override defaults. The nested metadata cache is
- * merged separately so newly added cache fields receive defaults too. Missing
- * filter and mapping lists are restored, blank anchor/template values use their
- * standard values, and an invalid or negative sync interval cannot disable the
- * scheduler accidentally.
+ * The nested metadata cache is merged separately.
  */
 export function normalizeSettings(
-	loaded: LoadedOpenProjectSyncSettings | null,
+	loaded: Partial<OpenProjectSyncSettings> | null,
 ): OpenProjectSyncSettings {
-	const { filters: legacyFilters, ...currentSettings } = loaded ?? {};
+	const currentSettings = loaded ?? {};
 	const settings = Object.assign({}, DEFAULT_SETTINGS, currentSettings);
 	settings.cachedMetadata = Object.assign(
 		{},
@@ -214,19 +203,26 @@ export function normalizeSettings(
 		currentSettings.cachedMetadata,
 	);
 	settings.filterGroups = Array.isArray(currentSettings.filterGroups)
-		? currentSettings.filterGroups
-		: Array.isArray(legacyFilters)
-			? legacyFilters.map(migrateLegacyFilter)
-			: DEFAULT_SETTINGS.filterGroups.map((group) => ({
-					...group,
-					alternatives: group.alternatives.map((alternative) => ({
-						...alternative,
-						statusIds: [...alternative.statusIds],
-						projectIds: [...alternative.projectIds],
-						typeIds: [...alternative.typeIds],
-						categoryIds: [...alternative.categoryIds],
-					})),
-				}));
+		? currentSettings.filterGroups.map((group) => ({
+				...group,
+				alternatives: group.alternatives.map((alternative) => ({
+					...alternative,
+					dateScopes: Array.isArray(alternative.dateScopes)
+						? [...alternative.dateScopes]
+						: [],
+				})),
+			}))
+		: DEFAULT_SETTINGS.filterGroups.map((group) => ({
+				...group,
+				alternatives: group.alternatives.map((alternative) => ({
+					...alternative,
+					statusIds: [...alternative.statusIds],
+					projectIds: [...alternative.projectIds],
+					typeIds: [...alternative.typeIds],
+					categoryIds: [...alternative.categoryIds],
+					dateScopes: [...alternative.dateScopes],
+				})),
+			}));
 	settings.mappings = Array.isArray(currentSettings.mappings)
 		? currentSettings.mappings
 		: [...DEFAULT_SETTINGS.mappings];
@@ -239,20 +235,6 @@ export function normalizeSettings(
 		? Math.max(0, settings.autoSyncIntervalMinutes)
 		: DEFAULT_SETTINGS.autoSyncIntervalMinutes;
 	return settings;
-}
-
-function migrateLegacyFilter(
-	filter: LegacySyncFilterRule,
-	index: number,
-): SyncFilterGroup {
-	const { id, name, enabled, targetFolder, ...rule } = filter;
-	return {
-		id,
-		name,
-		enabled: enabled ?? true,
-		targetFolder: targetFolder ?? `OpenProject/Filter-${index + 1}`,
-		alternatives: [{ ...rule, id: `${id}-alternative`, name }],
-	};
 }
 
 /**

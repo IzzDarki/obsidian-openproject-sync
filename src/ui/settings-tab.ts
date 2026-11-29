@@ -19,6 +19,7 @@ import {
 } from '../settings';
 import {
 	AttributeMappingRule,
+	FilterDateScope,
 	FilterStatusScope,
 	OpenProjectAttributeKey,
 	SyncFilterGroup,
@@ -144,17 +145,6 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 							),
 					},
 				],
-			},
-			{
-				name: 'Sync Filters',
-				render: (setting) => {
-					setting
-						.setHeading()
-						.setName('Sync Filters')
-						.setDesc(
-							'Choose what to sync and where to save it. Each filter includes work packages matching any of its rules.',
-						);
-				},
 			},
 			this.getFilterListDefinition(),
 		];
@@ -469,6 +459,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 
 		return {
 			type: 'list',
+			heading: 'Sync Filters',
 			emptyState: 'No filters yet. Add a filter to choose what to sync.',
 			addItem: {
 				name: 'Add Filter',
@@ -614,6 +605,15 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 											page.display();
 											this.update();
 										},
+										() => {
+											const index = filterGroup.alternatives.findIndex(
+												(rule) => rule.id === alternative.id,
+											);
+											if (index !== -1) {
+												filterGroup.alternatives.splice(index, 1);
+												this.persistFilterListChanges();
+											}
+										},
 									),
 								() => this.update(),
 							);
@@ -621,6 +621,26 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 						},
 					}),
 				),
+			},
+			{
+				name: 'Delete Filter',
+				desc: 'Remove this filter and all of its rules.',
+				render: (setting) => {
+					setting.addButton((button) =>
+						button
+							.setButtonText('Delete Filter')
+							.setDestructive()
+							.onClick(() => {
+								const index = this.plugin.settings.filterGroups.findIndex(
+									(group) => group.id === filterGroup.id,
+								);
+								if (index !== -1) {
+									this.plugin.settings.filterGroups.splice(index, 1);
+									this.persistFilterListChanges();
+								}
+							}),
+					);
+				},
 			},
 		];
 	}
@@ -662,6 +682,16 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 			);
 		}
 
+		const dateScopeLabels: Record<FilterDateScope, string> = {
+			scheduled_today: 'Scheduled Today',
+			scheduled_in_future: 'Scheduled in the Future',
+			overdue: 'Overdue',
+			undated: 'Undated',
+		};
+		for (const dateScope of rule.dateScopes) {
+			parts.push(dateScopeLabels[dateScope]);
+		}
+
 		if (rule.assignedToMe) parts.push('Assigned to Me');
 		if (rule.customFiltersJson.trim()) parts.push('Custom API Conditions');
 
@@ -684,10 +714,11 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		cardEl: HTMLElement,
 		filter: SyncFilterRule,
 		refreshPage: () => void,
+		deleteRule: () => void,
 	): void {
 		const cache = this.plugin.settings.cachedMetadata;
 
-		this.renderIdMultiSelect(
+		this.renderMultiSelect(
 			cardEl,
 			'Projects',
 			cache.projects.map((p) => ({ id: p.id, label: p.name })),
@@ -726,6 +757,21 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 				}),
 			);
 
+		this.renderMultiSelect(
+			cardEl,
+			'Date Phases',
+			[
+				{ id: 'scheduled_today', label: 'Scheduled Today' },
+				{ id: 'scheduled_in_future', label: 'Scheduled in the Future' },
+				{ id: 'overdue', label: 'Overdue' },
+				{ id: 'undated', label: 'Undated' },
+			],
+			filter.dateScopes,
+			undefined,
+			undefined,
+			refreshPage,
+		);
+
 		new Setting(cardEl)
 			.setName('Status Scope')
 			.addDropdown((dropdown) =>
@@ -743,7 +789,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 			);
 
 		if (filter.statusScope === 'custom') {
-			this.renderIdMultiSelect(
+			this.renderMultiSelect(
 				cardEl,
 				'Statuses',
 				cache.statuses.map((s) => ({ id: s.id, label: s.name })),
@@ -755,7 +801,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		}
 
 		const relevantTypes = getTypesForProjects(cache, filter.projectIds);
-		this.renderIdMultiSelect(
+		this.renderMultiSelect(
 			cardEl,
 			'Types',
 			relevantTypes.map((t) => ({ id: t.id, label: t.name })),
@@ -769,7 +815,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 			filter.projectIds.length === 1
 				? getCategoriesForProjects(cache, filter.projectIds)
 				: [];
-		this.renderIdMultiSelect(
+		this.renderMultiSelect(
 			cardEl,
 			'Categories',
 			relevantCategories.map((c) => ({
@@ -801,13 +847,23 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 						await this.plugin.saveSettings();
 					}),
 			);
+
+		new Setting(cardEl)
+			.setName('Delete Rule')
+			.setDesc('Remove this rule from the filter.')
+			.addButton((button) =>
+				button
+					.setButtonText('Delete Rule')
+					.setDestructive()
+					.onClick(deleteRule),
+			);
 	}
 
-	private renderIdMultiSelect(
+	private renderMultiSelect<T extends string | number>(
 		containerEl: HTMLElement,
 		label: string,
-		options: Array<{ id: number; label: string }>,
-		selectedIds: number[],
+		options: Array<{ id: T; label: string }>,
+		selectedValues: T[],
 		onChanged?: () => void,
 		emptyDescription?: string,
 		refreshPage: () => void = () => this.update(),
@@ -821,10 +877,10 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 						? 'No options available for the selected project(s).'
 						: 'Run "Test & Refresh" above to load available options from OpenProject.'),
 			);
-			if (selectedIds.length > 0) {
+			if (selectedValues.length > 0) {
 				setting.addButton((button) =>
 					button.setButtonText('Clear Selection').onClick(async () => {
-						selectedIds.length = 0;
+						selectedValues.length = 0;
 						if (onChanged) {
 							onChanged();
 						} else {
@@ -838,12 +894,14 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		}
 
 		setting.setDesc(
-			selectedIds.length === 0
+			selectedValues.length === 0
 				? 'All (no restriction)'
-				: `${selectedIds.length} of ${options.length} selected`,
+				: `${selectedValues.length} of ${options.length} selected`,
 		);
 
-		const unselected = options.filter((opt) => !selectedIds.includes(opt.id));
+		const unselected = options.filter(
+			(opt) => !selectedValues.includes(opt.id),
+		);
 
 		setting.addDropdown((dropdown) => {
 			dropdown.addOption('', '+ Add...');
@@ -852,9 +910,9 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 			}
 			dropdown.onChange((val) => {
 				if (!val) return;
-				const id = Number.parseInt(val, 10);
-				if (!selectedIds.includes(id)) {
-					selectedIds.push(id);
+				const option = options.find((opt) => String(opt.id) === val);
+				if (option && !selectedValues.includes(option.id)) {
+					selectedValues.push(option.id);
 					if (onChanged) {
 						onChanged();
 					} else {
@@ -864,12 +922,12 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 			});
 		});
 
-		if (selectedIds.length > 0) {
+		if (selectedValues.length > 0) {
 			setting.addExtraButton((btn) => {
 				btn.setIcon('x')
 					.setTooltip('Clear All')
 					.onClick(() => {
-						selectedIds.length = 0;
+						selectedValues.length = 0;
 						if (onChanged) {
 							onChanged();
 						} else {
@@ -882,9 +940,11 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 				cls: 'openproject-pill-list',
 			});
 
-			const optionMap = new Map(options.map((opt) => [opt.id, opt.label]));
-			for (const id of selectedIds) {
-				const optLabel = optionMap.get(id) ?? `ID ${id}`;
+			const optionMap = new Map(
+				options.map((opt) => [String(opt.id), opt.label]),
+			);
+			for (const value of selectedValues) {
+				const optLabel = optionMap.get(String(value)) ?? `ID ${value}`;
 				const pill = pillsContainer.createSpan({ cls: 'openproject-pill' });
 				pill.createSpan({ text: optLabel });
 				const removeBtn = pill.createSpan({
@@ -892,9 +952,9 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 					text: '×',
 				});
 				removeBtn.addEventListener('click', () => {
-					const idx = selectedIds.indexOf(id);
+					const idx = selectedValues.indexOf(value);
 					if (idx !== -1) {
-						selectedIds.splice(idx, 1);
+						selectedValues.splice(idx, 1);
 						if (onChanged) {
 							onChanged();
 						} else {

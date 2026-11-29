@@ -17,6 +17,7 @@ function makeRule(id: string): SyncFilterRule {
 		name: `Alternative ${id}`,
 		assignedToMe: false,
 		statusScope: 'all',
+		dateScopes: [],
 		statusIds: [],
 		projectIds: [],
 		typeIds: [],

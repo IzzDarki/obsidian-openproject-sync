@@ -10,6 +10,7 @@ import {
 	OpenProjectType,
 	OpenProjectUser,
 	OpenProjectWorkPackage,
+	FilterDateScope,
 	SyncFilterRule,
 } from '../types';
 import { failure, Result, success } from '../util/result';
@@ -39,6 +40,19 @@ export function normalizeBaseUrl(baseUrl: string): string {
 	return baseUrl.trim().replace(/\/+$/, '');
 }
 
+function formatLocalDate(date: Date): string {
+	const year = String(date.getFullYear()).padStart(4, '0');
+	const month = String(date.getMonth() + 1).padStart(2, '0');
+	const day = String(date.getDate()).padStart(2, '0');
+	return `${year}-${month}-${day}`;
+}
+
+function getLocalDateOffset(date: Date, offsetDays: number): string {
+	return formatLocalDate(
+		new Date(date.getFullYear(), date.getMonth(), date.getDate() + offsetDays),
+	);
+}
+
 /**
  * UTF-8 safe base64 encoder compatible with both browser and mobile runtimes.
  */
@@ -52,11 +66,14 @@ function encodeBase64Utf8(value: string): string {
 }
 
 /**
- * Builds the OpenProject API v3 `filters` array from a SyncFilterRule.
+ * Builds the OpenProject API v3 filter sets from a SyncFilterRule.
+ * Multiple sets represent OR branches that OpenProject's API cannot express in
+ * a single filters array.
  */
-export function buildWorkPackageFilters(
+export function buildWorkPackageFilterSets(
 	filter: SyncFilterRule,
-): Result<OpenProjectFilterEntry[], OpenProjectApiError> {
+	now = new Date(),
+): Result<OpenProjectFilterEntry[][], OpenProjectApiError> {
 	const entries: OpenProjectFilterEntry[] = [];
 	const categoryScopeError = () =>
 		new OpenProjectApiError(
@@ -92,6 +109,8 @@ export function buildWorkPackageFilters(
 			},
 		});
 	}
+
+	const prefixEntries = [...entries];
 
 	if (filter.projectIds.length > 0) {
 		entries.push({
@@ -152,7 +171,77 @@ export function buildWorkPackageFilters(
 		}
 	}
 
-	return success(entries);
+	const suffixEntries = entries.slice(prefixEntries.length);
+	const dateFilterSets = buildDateFilterSets(filter.dateScopes, now);
+	return success(
+		dateFilterSets.map((dateFilters) => [
+			...prefixEntries,
+			...dateFilters,
+			...suffixEntries,
+		]),
+	);
+}
+
+function buildDateFilterSets(
+	dateScopes: FilterDateScope[],
+	now: Date,
+): OpenProjectFilterEntry[][] {
+	const allDateScopes: FilterDateScope[] = [
+		'scheduled_today',
+		'scheduled_in_future',
+		'overdue',
+		'undated',
+	];
+	if (
+		dateScopes.length === 0 ||
+		allDateScopes.every((scope) => dateScopes.includes(scope))
+	) {
+		return [[]];
+	}
+
+	const today = formatLocalDate(now);
+	const tomorrow = getLocalDateOffset(now, 1);
+	const yesterday = getLocalDateOffset(now, -1);
+	const startOnOrBeforeToday: OpenProjectFilterEntry = {
+		startDate: { operator: '<d', values: [today] },
+	};
+	const dueOnOrAfterToday: OpenProjectFilterEntry = {
+		dueDate: { operator: '>d', values: [today] },
+	};
+	const startDateIsNull: OpenProjectFilterEntry = {
+		startDate: { operator: '!*', values: [] },
+	};
+	const dueDateIsNull: OpenProjectFilterEntry = {
+		dueDate: { operator: '!*', values: [] },
+	};
+
+	return dateScopes.flatMap((dateScope) => {
+		switch (dateScope) {
+			case 'scheduled_today':
+				return [
+					[startOnOrBeforeToday, dueOnOrAfterToday],
+					[startOnOrBeforeToday, dueDateIsNull],
+					[startDateIsNull, dueOnOrAfterToday],
+				];
+			case 'scheduled_in_future':
+				return [
+					[
+						{ startDate: { operator: '>d', values: [tomorrow] } },
+						dueOnOrAfterToday,
+					],
+					[
+						{ startDate: { operator: '>d', values: [tomorrow] } },
+						dueDateIsNull,
+					],
+				];
+			case 'overdue':
+				return [
+					[{ dueDate: { operator: '<d', values: [yesterday] } }],
+				];
+			case 'undated':
+				return [[startDateIsNull, dueDateIsNull]];
+		}
+	});
 }
 
 export interface OpenProjectClientConfig {
@@ -303,12 +392,34 @@ export class OpenProjectClient {
 	async fetchWorkPackages(
 		filter: SyncFilterRule,
 	): Promise<Result<OpenProjectWorkPackage[], OpenProjectApiError>> {
-		const filtersResult = buildWorkPackageFilters(filter);
+		const filtersResult = buildWorkPackageFilterSets(filter);
 		if (filtersResult.isFailure()) {
 			return failure(filtersResult.value as OpenProjectApiError);
 		}
 
-		const filters = filtersResult.value as OpenProjectFilterEntry[];
+		const packagesById = new Map<number, OpenProjectWorkPackage>();
+		for (const filters of filtersResult.value as OpenProjectFilterEntry[][]) {
+			const packagesResult = await this.fetchWorkPackagesForFilterSet(
+				filter,
+				filters,
+			);
+			if (packagesResult.isFailure()) {
+				return failure(packagesResult.value as OpenProjectApiError);
+			}
+			for (const workPackage of packagesResult.value as OpenProjectWorkPackage[]) {
+				if (!packagesById.has(workPackage.id)) {
+					packagesById.set(workPackage.id, workPackage);
+				}
+			}
+		}
+
+		return success(Array.from(packagesById.values()));
+	}
+
+	private async fetchWorkPackagesForFilterSet(
+		filter: SyncFilterRule,
+		filters: OpenProjectFilterEntry[],
+	): Promise<Result<OpenProjectWorkPackage[], OpenProjectApiError>> {
 		const hasCategoryFilter = filters.some(
 			(entry) => 'category' in entry || 'category_id' in entry,
 		);

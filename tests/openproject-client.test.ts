@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-	buildWorkPackageFilters,
+	buildWorkPackageFilterSets,
 	normalizeBaseUrl,
 	OpenProjectApiError,
 	OpenProjectClient,
@@ -17,7 +17,7 @@ void describe('normalizeBaseUrl', () => {
 	});
 });
 
-void describe('buildWorkPackageFilters', () => {
+void describe('buildWorkPackageFilterSets', () => {
 	void it('builds assignee, status, project, type, and category filters', () => {
 		const filter = createDefaultFilterRule(1);
 		filter.assignedToMe = true;
@@ -26,14 +26,16 @@ void describe('buildWorkPackageFilters', () => {
 		filter.typeIds = [1];
 		filter.categoryIds = [5];
 
-		const result = buildWorkPackageFilters(filter);
+		const result = buildWorkPackageFilterSets(filter);
 		assert.equal(result.isSuccess(), true);
 		assert.deepEqual(result.value, [
-			{ assignee: { operator: '=', values: ['me'] } },
-			{ status: { operator: 'o', values: [] } },
-			{ project: { operator: '=', values: ['10'] } },
-			{ type: { operator: '=', values: ['1'] } },
-			{ category: { operator: '=', values: ['5'] } },
+			[
+				{ assignee: { operator: '=', values: ['me'] } },
+				{ status: { operator: 'o', values: [] } },
+				{ project: { operator: '=', values: ['10'] } },
+				{ type: { operator: '=', values: ['1'] } },
+				{ category: { operator: '=', values: ['5'] } },
+			],
 		]);
 	});
 
@@ -44,18 +46,140 @@ void describe('buildWorkPackageFilters', () => {
 		filter.statusIds = [7, 12];
 		filter.customFiltersJson = '[{"priority":{"operator":"=","values":["8"]}}]';
 
-		const result = buildWorkPackageFilters(filter);
+		const result = buildWorkPackageFilterSets(filter);
 		assert.equal(result.isSuccess(), true);
 		assert.deepEqual(result.value, [
-			{ status: { operator: '=', values: ['7', '12'] } },
-			{ priority: { operator: '=', values: ['8'] } },
+			[
+				{ status: { operator: '=', values: ['7', '12'] } },
+				{ priority: { operator: '=', values: ['8'] } },
+			],
 		]);
+	});
+
+	void it('filters overdue work packages by Due Date without adding a Status condition', () => {
+		const filter = createDefaultFilterRule(1);
+		filter.assignedToMe = false;
+		filter.statusScope = 'all';
+		filter.dateScopes = ['overdue'];
+
+		const result = buildWorkPackageFilterSets(
+			filter,
+			new Date(2026, 10, 29, 12),
+		);
+		assert.equal(result.isSuccess(), true);
+		assert.deepEqual(result.value, [
+			[{ dueDate: { operator: '<d', values: ['2026-11-28'] } }],
+		]);
+	});
+
+	void it('matches work packages scheduled today with either date missing', () => {
+		const filter = createDefaultFilterRule(1);
+		filter.assignedToMe = false;
+		filter.statusScope = 'all';
+		filter.dateScopes = ['scheduled_today'];
+
+		const result = buildWorkPackageFilterSets(
+			filter,
+			new Date(2026, 10, 29, 12),
+		);
+		assert.equal(result.isSuccess(), true);
+		assert.deepEqual(result.value, [
+			[
+				{ startDate: { operator: '<d', values: ['2026-11-29'] } },
+				{ dueDate: { operator: '>d', values: ['2026-11-29'] } },
+			],
+			[
+				{ startDate: { operator: '<d', values: ['2026-11-29'] } },
+				{ dueDate: { operator: '!*', values: [] } },
+			],
+			[
+				{ startDate: { operator: '!*', values: [] } },
+				{ dueDate: { operator: '>d', values: ['2026-11-29'] } },
+			],
+		]);
+	});
+
+	void it('matches future-scheduled work packages with an optional Due Date', () => {
+		const filter = createDefaultFilterRule(1);
+		filter.assignedToMe = false;
+		filter.statusScope = 'all';
+		filter.dateScopes = ['scheduled_in_future'];
+
+		const result = buildWorkPackageFilterSets(
+			filter,
+			new Date(2026, 10, 29, 12),
+		);
+		assert.equal(result.isSuccess(), true);
+		assert.deepEqual(result.value, [
+			[
+				{ startDate: { operator: '>d', values: ['2026-11-30'] } },
+				{ dueDate: { operator: '>d', values: ['2026-11-29'] } },
+			],
+			[
+				{ startDate: { operator: '>d', values: ['2026-11-30'] } },
+				{ dueDate: { operator: '!*', values: [] } },
+			],
+		]);
+	});
+
+	void it('matches work packages with neither Start Date nor Due Date', () => {
+		const filter = createDefaultFilterRule(1);
+		filter.assignedToMe = false;
+		filter.statusScope = 'all';
+		filter.dateScopes = ['undated'];
+
+		const result = buildWorkPackageFilterSets(
+			filter,
+			new Date(2026, 10, 29, 12),
+		);
+		assert.equal(result.isSuccess(), true);
+		assert.deepEqual(result.value, [
+			[
+				{ startDate: { operator: '!*', values: [] } },
+				{ dueDate: { operator: '!*', values: [] } },
+			],
+		]);
+	});
+
+	void it('treats multiple selected date phases as OR branches', () => {
+		const filter = createDefaultFilterRule(1);
+		filter.assignedToMe = false;
+		filter.statusScope = 'all';
+		filter.dateScopes = ['scheduled_today', 'overdue'];
+
+		const result = buildWorkPackageFilterSets(
+			filter,
+			new Date(2026, 10, 29, 12),
+		);
+		assert.equal(result.isSuccess(), true);
+		const filterSets = result.getOrThrow();
+		assert.equal(filterSets.length, 4);
+		assert.deepEqual(filterSets[3], [
+			{ dueDate: { operator: '<d', values: ['2026-11-28'] } },
+		]);
+	});
+
+	void it('treats all selected date phases as no date restriction', () => {
+		const filter = createDefaultFilterRule(1);
+		filter.assignedToMe = false;
+		filter.statusScope = 'all';
+		filter.dateScopes = [
+			'scheduled_today',
+			'scheduled_in_future',
+			'overdue',
+			'undated',
+		];
+
+		const result = buildWorkPackageFilterSets(filter);
+
+		assert.equal(result.isSuccess(), true);
+		assert.deepEqual(result.value, [[]]);
 	});
 
 	void it('returns failure Result with OpenProjectApiError on invalid custom JSON', () => {
 		const filter = createDefaultFilterRule(1);
 		filter.customFiltersJson = '{bad json';
-		const result = buildWorkPackageFilters(filter);
+		const result = buildWorkPackageFilterSets(filter);
 		assert.ok(result.isFailure());
 		assert.ok(result.value instanceof OpenProjectApiError);
 	});
@@ -64,7 +188,7 @@ void describe('buildWorkPackageFilters', () => {
 		const filter = createDefaultFilterRule(1);
 		filter.categoryIds = [5];
 
-		const noProjectResult = buildWorkPackageFilters(filter);
+		const noProjectResult = buildWorkPackageFilterSets(filter);
 		assert.equal(noProjectResult.isFailure(), true);
 		assert.ok(noProjectResult.value instanceof OpenProjectApiError);
 		assert.match(
@@ -73,7 +197,7 @@ void describe('buildWorkPackageFilters', () => {
 		);
 
 		filter.projectIds = [10, 20];
-		const multipleProjectsResult = buildWorkPackageFilters(filter);
+		const multipleProjectsResult = buildWorkPackageFilterSets(filter);
 		assert.equal(multipleProjectsResult.isFailure(), true);
 		assert.ok(multipleProjectsResult.value instanceof OpenProjectApiError);
 		assert.match(
@@ -87,7 +211,7 @@ void describe('buildWorkPackageFilters', () => {
 		filter.customFiltersJson =
 			'[{"category":{"operator":"=","values":["5"]}}]';
 
-		const result = buildWorkPackageFilters(filter);
+		const result = buildWorkPackageFilterSets(filter);
 		assert.equal(result.isFailure(), true);
 		assert.ok(result.value instanceof OpenProjectApiError);
 		assert.match(result.value.message, /select exactly one project/);
@@ -330,6 +454,60 @@ void describe('OpenProjectClient', () => {
 		assert.equal(
 			requests[0]?.auth,
 			`Basic ${Buffer.from('apikey:secret-token-123').toString('base64')}`,
+		);
+	});
+
+	void it('unions and deduplicates scheduled-today date branches', async () => {
+		const filterSets: unknown[] = [];
+		let requestCount = 0;
+		const client = new OpenProjectClient({
+			getBaseUrl: () => 'https://op.example.com',
+			getApiToken: () => 'token',
+			requester: async ({ url }) => {
+				const parsedUrl = new URL(url);
+				filterSets.push(
+					JSON.parse(parsedUrl.searchParams.get('filters') ?? '[]'),
+				);
+				requestCount++;
+				const id = requestCount === 2 ? 2 : 1;
+				return {
+					status: 200,
+					text: '',
+					json: {
+						_type: 'Collection',
+						total: 1,
+						count: 1,
+						pageSize: 100,
+						offset: 1,
+						_embedded: {
+							elements: [
+								{
+									id,
+									lockVersion: 1,
+									subject: `Package ${id}`,
+									_links: {
+										self: { href: `/api/v3/work_packages/${id}` },
+									},
+								},
+							],
+						},
+					},
+				};
+			},
+		});
+		const filter = createDefaultFilterRule(1);
+		filter.assignedToMe = false;
+		filter.statusScope = 'all';
+		filter.dateScopes = ['scheduled_today'];
+
+		const result = await client.fetchWorkPackages(filter);
+
+		assert.equal(result.isSuccess(), true);
+		assert.equal(requestCount, 3);
+		assert.equal(filterSets.length, 3);
+		assert.deepEqual(
+			result.getOrThrow().map((workPackage) => workPackage.id),
+			[1, 2],
 		);
 	});
 
