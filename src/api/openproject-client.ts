@@ -58,6 +58,14 @@ export function buildWorkPackageFilters(
 	filter: SyncFilterRule,
 ): Result<OpenProjectFilterEntry[], OpenProjectApiError> {
 	const entries: OpenProjectFilterEntry[] = [];
+	const categoryScopeError = () =>
+		new OpenProjectApiError(
+			`Filter "${filter.name}" uses categories but does not select exactly one project. Select one project or clear the category filter.`,
+		);
+
+	if (filter.categoryIds.length > 0 && filter.projectIds.length !== 1) {
+		return failure(categoryScopeError());
+	}
 
 	if (filter.assignedToMe) {
 		entries.push({
@@ -133,6 +141,9 @@ export function buildWorkPackageFilters(
 		}
 		for (const item of parsed) {
 			if (item && typeof item === 'object' && !Array.isArray(item)) {
+				if ('category' in item && filter.projectIds.length !== 1) {
+					return failure(categoryScopeError());
+				}
 				entries.push(item as OpenProjectFilterEntry);
 			}
 		}
@@ -197,24 +208,31 @@ export class OpenProjectClient {
 
 		const categoriesById = new Map<number, OpenProjectCategory>();
 		const projectTypeIds: Record<number, number[]> = {};
+		const warnings: string[] = [];
+		let categoryLookupFailed = false;
 		const activeProjects = projects.filter((p) => p.active !== false);
 
 		for (const project of activeProjects) {
+			const categoryRequest = categoryLookupFailed
+				? Promise.resolve(null)
+				: this.fetchWorkspaceCollection<OpenProjectCategory>(
+						project.id,
+						'categories',
+					);
 			const [categoryRes, projectTypesRes] = await Promise.all([
-				this.fetchAllPages<OpenProjectCategory>(
-					`/api/v3/projects/${project.id}/categories`,
-				),
-				this.fetchAllPages<OpenProjectType>(
-					`/api/v3/projects/${project.id}/types`,
-				),
+				categoryRequest,
+				this.fetchWorkspaceCollection<OpenProjectType>(project.id, 'types'),
 			]);
 
-			if (categoryRes.isFailure()) {
+			if (categoryRes?.isFailure()) {
 				const err = categoryRes.value as OpenProjectApiError;
 				if (err.status !== 403 && err.status !== 404) {
-					return failure(err);
+					categoryLookupFailed = true;
+					warnings.push(
+						`Categories for project "${project.name}" could not be loaded: ${err.message}`,
+					);
 				}
-			} else {
+			} else if (categoryRes) {
 				for (const category of categoryRes.value as OpenProjectCategory[]) {
 					if (!categoriesById.has(category.id)) {
 						categoriesById.set(category.id, {
@@ -247,7 +265,32 @@ export class OpenProjectClient {
 			priorities,
 			categories: Array.from(categoriesById.values()),
 			projectTypeIds,
+			warnings,
 		});
+	}
+
+	/**
+	 * Uses current workspace routes, falling back to deprecated project routes
+	 * when talking to older OpenProject servers that do not expose them yet.
+	 */
+	private async fetchWorkspaceCollection<T>(
+		workspaceId: number,
+		resource: 'categories' | 'types',
+	): Promise<Result<T[], OpenProjectApiError>> {
+		const workspaceResult = await this.fetchAllPages<T>(
+			`/api/v3/workspaces/${workspaceId}/${resource}`,
+		);
+		if (
+			workspaceResult.isSuccess() ||
+			(workspaceResult.value as OpenProjectApiError).status !== 404 ||
+			resource === 'categories'
+		) {
+			return workspaceResult;
+		}
+
+		return this.fetchAllPages<T>(
+			`/api/v3/projects/${workspaceId}/${resource}`,
+		);
 	}
 
 	/**
@@ -262,10 +305,39 @@ export class OpenProjectClient {
 		}
 
 		const filters = filtersResult.value as OpenProjectFilterEntry[];
+		const hasCategoryFilter = filters.some((entry) => 'category' in entry);
 		const extraParams: Record<string, string> = {};
 		if (filters.length > 0) {
 			extraParams.filters = JSON.stringify(filters);
 		}
+		if (hasCategoryFilter) {
+			const workspaceId = filter.projectIds[0];
+			if (workspaceId === undefined) {
+				return failure(
+					new OpenProjectApiError(
+						`Filter "${filter.name}" uses categories but does not select exactly one project.`,
+					),
+				);
+			}
+
+			// CategoryFilter needs the workspace context supplied by this endpoint.
+			const workspaceResult = await this.fetchAllPages<OpenProjectWorkPackage>(
+				`/api/v3/workspaces/${workspaceId}/work_packages`,
+				extraParams,
+			);
+			if (
+				workspaceResult.isSuccess() ||
+				(workspaceResult.value as OpenProjectApiError).status !== 404
+			) {
+				return workspaceResult;
+			}
+
+			return this.fetchAllPages<OpenProjectWorkPackage>(
+				`/api/v3/projects/${workspaceId}/work_packages`,
+				extraParams,
+			);
+		}
+
 		return this.fetchAllPages<OpenProjectWorkPackage>(
 			'/api/v3/work_packages',
 			extraParams,
@@ -352,7 +424,7 @@ export class OpenProjectClient {
 			if (response.status < 200 || response.status >= 300) {
 				return failure(
 					new OpenProjectApiError(
-						this.extractErrorMessage(response),
+						this.extractErrorMessage(response, method, path),
 						response.status,
 					),
 				);
@@ -367,15 +439,20 @@ export class OpenProjectClient {
 		}
 	}
 
-	private extractErrorMessage(response: HttpResponse): string {
+	private extractErrorMessage(
+		response: HttpResponse,
+		method: string,
+		path: string,
+	): string {
+		const endpoint = `${method} ${path.split('?')[0]}`;
 		if (
 			response.json &&
 			typeof response.json === 'object' &&
 			'message' in response.json &&
 			typeof (response.json as { message?: unknown }).message === 'string'
 		) {
-			return `OpenProject API error (${response.status}): ${(response.json as { message: string }).message}`;
+			return `OpenProject API error (${response.status}) at ${endpoint}: ${(response.json as { message: string }).message}`;
 		}
-		return `OpenProject API request failed with HTTP ${response.status}.`;
+		return `OpenProject API request failed with HTTP ${response.status} at ${endpoint}.`;
 	}
 }

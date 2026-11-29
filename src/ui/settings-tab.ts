@@ -4,7 +4,7 @@ import {
 	PluginSettingTab,
 	SecretComponent,
 	Setting,
-	SettingDefinitionItem,
+	type SettingDefinitionItem,
 } from 'obsidian';
 import type OpenProjectSyncPlugin from '../main';
 import {
@@ -22,6 +22,14 @@ import {
 	ValueTransformType,
 } from '../types';
 
+type SettingControlKey =
+	| 'baseUrl'
+	| 'pullEnabled'
+	| 'autoSyncIntervalMinutes'
+	| 'syncOnStartup'
+	| 'filenameTemplate'
+	| 'anchorProperty';
+
 export class OpenProjectSettingTab extends PluginSettingTab {
 	private readonly plugin: OpenProjectSyncPlugin;
 
@@ -30,61 +38,199 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		this.plugin = plugin;
 	}
 
-	/**
-	 * Keeps the imperative tab as the renderer for now. Returning no declarative
-	 * items preserves the `display()` fallback and compatibility with minAppVersion
-	 * 1.11.4, which predates Obsidian's settings-search API.
-	 */
-	getSettingDefinitions(): SettingDefinitionItem[] {
-		return [];
+	override getSettingDefinitions(): SettingDefinitionItem<SettingControlKey>[] {
+		return [
+			{
+				type: 'group',
+				heading: 'Connection',
+				items: [
+					{
+						name: 'Instance URL',
+						desc: 'Base URL of your OpenProject instance, without a trailing slash.',
+						control: {
+							type: 'text',
+							key: 'baseUrl',
+							defaultValue: '',
+							placeholder: 'https://community.openproject.org',
+						},
+					},
+					{
+						name: 'API token',
+						desc: 'Select or create a secret containing your OpenProject API token (My account → Access tokens).',
+						render: (setting) => this.renderApiTokenSetting(setting),
+					},
+					{
+						name: 'Test connection and refresh metadata',
+						desc: this.getMetadataDescription(),
+						aliases: ['projects', 'types', 'statuses', 'categories'],
+						render: (setting) => this.renderMetadataRefreshSetting(setting),
+					},
+				],
+			},
+			{
+				type: 'group',
+				heading: 'Sync behavior',
+				items: [
+					{
+						name: 'Sync from OpenProject to vault',
+						desc: 'Pull matching work packages into their filter folders.',
+						control: {
+							type: 'toggle',
+							key: 'pullEnabled',
+							defaultValue: true,
+						},
+					},
+					{
+						name: 'Periodic sync interval (minutes)',
+						desc: 'Set to 0 to disable automatic background syncing.',
+						control: {
+							type: 'number',
+							key: 'autoSyncIntervalMinutes',
+							defaultValue: 15,
+							min: 0,
+							step: 1,
+						},
+					},
+					{
+						name: 'Sync on startup',
+						desc: 'Start a pull sync when the vault has finished loading.',
+						control: {
+							type: 'toggle',
+							key: 'syncOnStartup',
+							defaultValue: false,
+						},
+					},
+					{
+						name: 'Filename template',
+						desc: 'Use {{id}} and {{subject}}. Invalid filename characters are replaced.',
+						control: {
+							type: 'text',
+							key: 'filenameTemplate',
+							defaultValue: '{{id}} - {{subject}}',
+							placeholder: '{{id}} - {{subject}}',
+						},
+					},
+					{
+						name: 'Anchor frontmatter property',
+						desc: 'Frontmatter property used to link notes to OpenProject work package IDs.',
+						control: {
+							type: 'text',
+							key: 'anchorProperty',
+							defaultValue: 'openproject_id',
+							placeholder: 'openproject_id',
+						},
+					},
+				],
+			},
+			{
+				type: 'group',
+				heading: 'Attribute mapping',
+				items: [
+					{
+						name: 'Mapping rules',
+						desc: 'Configure how OpenProject attributes map to note frontmatter properties.',
+						aliases: ['frontmatter', 'transform', 'value map'],
+						render: (setting) =>
+							this.renderDefinitionSection(setting, (container) =>
+								this.renderMappingsSection(container),
+							),
+					},
+				],
+			},
+			{
+				type: 'group',
+				heading: 'Sync filters',
+				items: [
+					{
+						name: 'Filter configuration',
+						desc: 'Configure which work packages to sync and where their notes are stored.',
+						aliases: ['projects', 'statuses', 'categories', 'target folder'],
+						render: (setting) =>
+							this.renderDefinitionSection(setting, (container) =>
+								this.renderFiltersSection(container),
+							),
+					},
+				],
+			},
+		];
 	}
 
-	display(): void {
-		const { containerEl } = this;
-		containerEl.empty();
-
-		this.renderConnectionSection(containerEl);
-		this.renderSyncDirectionSection(containerEl);
-		this.renderMappingsSection(containerEl);
-		this.renderFiltersSection(containerEl);
+	override getControlValue(key: string): unknown {
+		switch (key) {
+			case 'baseUrl':
+				return this.plugin.settings.baseUrl;
+			case 'pullEnabled':
+				return this.plugin.settings.pullEnabled;
+			case 'autoSyncIntervalMinutes':
+				return this.plugin.settings.autoSyncIntervalMinutes;
+			case 'syncOnStartup':
+				return this.plugin.settings.syncOnStartup;
+			case 'filenameTemplate':
+				return this.plugin.settings.filenameTemplate;
+			case 'anchorProperty':
+				return this.plugin.settings.anchorProperty;
+			default:
+				return super.getControlValue(key);
+		}
 	}
 
-	private renderConnectionSection(containerEl: HTMLElement): void {
-		new Setting(containerEl).setName('Connection').setHeading();
+	override async setControlValue(key: string, value: unknown): Promise<void> {
+		switch (key) {
+			case 'baseUrl':
+				if (typeof value !== 'string') throw new TypeError('Instance URL must be text.');
+				this.plugin.settings.baseUrl = value.trim();
+				break;
+			case 'pullEnabled':
+				if (typeof value !== 'boolean') throw new TypeError('Pull sync must be enabled or disabled.');
+				this.plugin.settings.pullEnabled = value;
+				break;
+			case 'autoSyncIntervalMinutes':
+				if (typeof value !== 'number' || !Number.isFinite(value)) {
+					throw new TypeError('Sync interval must be a number.');
+				}
+				this.plugin.settings.autoSyncIntervalMinutes = Math.max(0, value);
+				break;
+			case 'syncOnStartup':
+				if (typeof value !== 'boolean') throw new TypeError('Startup sync must be enabled or disabled.');
+				this.plugin.settings.syncOnStartup = value;
+				break;
+			case 'filenameTemplate':
+				if (typeof value !== 'string') throw new TypeError('Filename template must be text.');
+				this.plugin.settings.filenameTemplate =
+					value.trim() || '{{id}} - {{subject}}';
+				break;
+			case 'anchorProperty':
+				if (typeof value !== 'string') throw new TypeError('Anchor property must be text.');
+				this.plugin.settings.anchorProperty = value.trim() || 'openproject_id';
+				break;
+			default:
+				await super.setControlValue(key, value);
+				return;
+		}
+		await this.plugin.saveSettings();
+		if (key === 'autoSyncIntervalMinutes') {
+			this.plugin.updateAutoSyncInterval();
+		}
+	}
 
-		new Setting(containerEl)
-			.setName('Instance URL')
-			.setDesc('Base URL of your OpenProject instance, without a trailing slash.')
-			.addText((text) =>
-				text
-					.setPlaceholder('https://community.openproject.org')
-					.setValue(this.plugin.settings.baseUrl)
-					.onChange(async (value) => {
-						this.plugin.settings.baseUrl = value.trim();
-						await this.plugin.saveSettings();
-					}),
-			);
-
-		const tokenSetting = new Setting(containerEl)
-			.setName('API token')
-			.setDesc(
-				'Select or create a secret containing your OpenProject API token (My account → Access tokens).',
-			);
-		new SecretComponent(this.app, tokenSetting.controlEl)
+	private renderApiTokenSetting(setting: Setting): void {
+		new SecretComponent(this.app, setting.controlEl)
 			.setValue(this.plugin.settings.apiKeySecretId)
 			.onChange(async (value) => {
 				this.plugin.settings.apiKeySecretId = value ?? '';
 				await this.plugin.saveSettings();
 			});
+	}
 
+	private getMetadataDescription(): string {
 		const cache = this.plugin.settings.cachedMetadata;
-		const metadataDesc = cache.lastFetchedAt
-			? `Connected as ${cache.currentUserName ?? 'unknown'} · ${cache.projects.length} projects, ${cache.types.length} types, ${cache.statuses.length} statuses, ${cache.categories.length} categories.`
+		return cache.lastFetchedAt
+			? `Connected as ${cache.currentUserName ?? 'unknown'} · ${cache.projects.length} projects, ${cache.types.length} types, ${cache.statuses.length} statuses, ${cache.categories.length} categories.${cache.warnings?.length ? ' Category data could not be fully loaded.' : ''}`
 			: 'Verify credentials and load projects, types, statuses, and categories for filter selection.';
+	}
 
-		new Setting(containerEl)
-			.setName('Test connection and refresh metadata')
-			.setDesc(metadataDesc)
+	private renderMetadataRefreshSetting(setting: Setting): void {
+		setting.setDesc(this.getMetadataDescription())
 			.addButton((button) =>
 				button
 					.setButtonText('Test & refresh')
@@ -98,10 +244,13 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 								async (metadata) => {
 									this.plugin.settings.cachedMetadata = metadata;
 									await this.plugin.saveSettings();
+									const warnings = metadata.warnings?.length
+										? ` Category filters may be incomplete: ${metadata.warnings.join(' ')}`
+										: '';
 									new Notice(
-										`Connected to OpenProject as ${metadata.currentUserName ?? 'user'} (${metadata.projects.length} projects).`,
+										`Connected to OpenProject as ${metadata.currentUserName ?? 'user'} (${metadata.projects.length} projects).${warnings}`,
 									);
-									this.display();
+									this.update();
 								},
 								(err) => {
 									new Notice(
@@ -118,81 +267,20 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 			);
 	}
 
-	private renderSyncDirectionSection(containerEl: HTMLElement): void {
-		new Setting(containerEl).setName('Sync behavior').setHeading();
-
-		new Setting(containerEl)
-			.setName('Sync from OpenProject to vault')
-			.setDesc('Pull matching work packages into their filter folders.')
-			.addToggle((toggle) =>
-				toggle
-					.setValue(this.plugin.settings.pullEnabled)
-					.onChange(async (value) => {
-						this.plugin.settings.pullEnabled = value;
-						await this.plugin.saveSettings();
-					}),
-			);
-
-		new Setting(containerEl)
-			.setName('Periodic sync interval (minutes)')
-			.setDesc('Set to 0 to disable automatic background syncing.')
-			.addText((text) =>
-				text
-					.setPlaceholder('15')
-					.setValue(String(this.plugin.settings.autoSyncIntervalMinutes))
-					.onChange(async (value) => {
-						const parsed = Number.parseInt(value, 10);
-						this.plugin.settings.autoSyncIntervalMinutes =
-							Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
-						await this.plugin.saveSettings();
-						this.plugin.updateAutoSyncInterval();
-					}),
-			);
-
-		new Setting(containerEl)
-			.setName('Sync on startup')
-			.setDesc('Start a pull sync when the vault has finished loading.')
-			.addToggle((toggle) =>
-				toggle
-					.setValue(this.plugin.settings.syncOnStartup)
-					.onChange(async (value) => {
-						this.plugin.settings.syncOnStartup = value;
-						await this.plugin.saveSettings();
-					}),
-			);
-
-		new Setting(containerEl)
-			.setName('Filename template')
-			.setDesc('Use {{id}} and {{subject}}. Invalid filename characters are replaced.')
-			.addText((text) =>
-				text
-					.setPlaceholder('{{id}} - {{subject}}')
-					.setValue(this.plugin.settings.filenameTemplate)
-					.onChange(async (value) => {
-						this.plugin.settings.filenameTemplate =
-							value.trim() || '{{id}} - {{subject}}';
-						await this.plugin.saveSettings();
-					}),
-			);
-
-		new Setting(containerEl)
-			.setName('Anchor frontmatter property')
-			.setDesc('Frontmatter property used to link notes to OpenProject work package IDs.')
-			.addText((text) =>
-				text
-					.setPlaceholder('openproject_id')
-					.setValue(this.plugin.settings.anchorProperty)
-					.onChange(async (value) => {
-						this.plugin.settings.anchorProperty = value.trim() || 'openproject_id';
-						await this.plugin.saveSettings();
-					}),
-			);
+	private renderDefinitionSection(
+		setting: Setting,
+		renderSection: (containerEl: HTMLElement) => void,
+	): () => void {
+		const container = setting.settingEl;
+		container.empty();
+		container.removeClass('setting-item');
+		container.addClass('openproject-settings-section');
+		renderSection(container);
+		return () => container.empty();
 	}
 
 	private renderMappingsSection(containerEl: HTMLElement): void {
 		const headingSetting = new Setting(containerEl)
-			.setName('Attribute mapping')
-			.setHeading()
 			.setDesc(
 				'Configure how OpenProject work package attributes map to note frontmatter properties.',
 			);
@@ -208,14 +296,14 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 						transform: 'passthrough',
 					});
 					await this.plugin.saveSettings();
-					this.display();
+					this.update();
 				}),
 			)
 			.addButton((btn) =>
 				btn.setButtonText('Reset to defaults').onClick(async () => {
 					this.plugin.settings.mappings = [...DEFAULT_MAPPINGS];
 					await this.plugin.saveSettings();
-					this.display();
+					this.update();
 				}),
 			);
 
@@ -284,7 +372,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 				.onChange(async (val) => {
 					rule.transform = val as ValueTransformType;
 					await this.plugin.saveSettings();
-					this.display();
+					this.update();
 				});
 		});
 
@@ -296,7 +384,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 					this.plugin.settings.mappings =
 						this.plugin.settings.mappings.filter((m) => m.id !== rule.id);
 					await this.plugin.saveSettings();
-					this.display();
+					this.update();
 				}),
 		);
 
@@ -359,8 +447,6 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 
 	private renderFiltersSection(containerEl: HTMLElement): void {
 		new Setting(containerEl)
-			.setName('Sync filters')
-			.setHeading()
 			.setDesc(
 				'Each filter syncs matching OpenProject work packages into its own dedicated folder.',
 			)
@@ -369,7 +455,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 					const nextIndex = this.plugin.settings.filters.length + 1;
 					this.plugin.settings.filters.push(createDefaultFilter(nextIndex));
 					await this.plugin.saveSettings();
-					this.display();
+					this.update();
 				}),
 			);
 
@@ -410,7 +496,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 				.onChange(async (value) => {
 					filter.enabled = value;
 					await this.plugin.saveSettings();
-					this.display();
+					this.update();
 				}),
 		);
 
@@ -422,7 +508,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 					this.plugin.settings.filters =
 						this.plugin.settings.filters.filter((f) => f.id !== filter.id);
 					await this.plugin.saveSettings();
-					this.display();
+					this.update();
 				}),
 		);
 
@@ -489,7 +575,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 					);
 				}
 				void this.plugin.saveSettings().then(() => {
-					this.display();
+					this.update();
 				});
 			},
 		);
@@ -516,7 +602,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 					.onChange(async (value) => {
 						filter.statusScope = value as FilterStatusScope;
 						await this.plugin.saveSettings();
-						this.display();
+						this.update();
 					}),
 			);
 
@@ -537,10 +623,10 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 			filter.typeIds,
 		);
 
-		const relevantCategories = getCategoriesForProjects(
-			cache,
-			filter.projectIds,
-		);
+		const relevantCategories =
+			filter.projectIds.length === 1
+				? getCategoriesForProjects(cache, filter.projectIds)
+				: [];
 		this.renderIdMultiSelect(
 			cardEl,
 			'Categories',
@@ -552,6 +638,10 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 						: c.name,
 			})),
 			filter.categoryIds,
+			undefined,
+			filter.projectIds.length === 1
+				? undefined
+				: 'Category filters require exactly one selected project. Select one project or clear the category selection.',
 		);
 
 		new Setting(cardEl)
@@ -576,15 +666,30 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		options: Array<{ id: number; label: string }>,
 		selectedIds: number[],
 		onChanged?: () => void,
+		emptyDescription?: string,
 	): void {
 		const setting = new Setting(containerEl).setName(label);
 
 		if (options.length === 0) {
 			setting.setDesc(
-				this.plugin.settings.cachedMetadata.lastFetchedAt
-					? 'No options available for the selected project(s).'
-					: 'Run "Test & refresh" above to load available options from OpenProject.',
+				emptyDescription ??
+					(this.plugin.settings.cachedMetadata.lastFetchedAt
+						? 'No options available for the selected project(s).'
+						: 'Run "Test & refresh" above to load available options from OpenProject.'),
 			);
+			if (selectedIds.length > 0) {
+				setting.addButton((button) =>
+					button.setButtonText('Clear selection').onClick(async () => {
+						selectedIds.length = 0;
+						if (onChanged) {
+							onChanged();
+						} else {
+							await this.plugin.saveSettings();
+							this.update();
+						}
+					}),
+				);
+			}
 			return;
 		}
 
@@ -609,7 +714,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 					if (onChanged) {
 						onChanged();
 					} else {
-						void this.plugin.saveSettings().then(() => this.display());
+						void this.plugin.saveSettings().then(() => this.update());
 					}
 				}
 			});
@@ -624,7 +729,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 						if (onChanged) {
 							onChanged();
 						} else {
-							void this.plugin.saveSettings().then(() => this.display());
+							void this.plugin.saveSettings().then(() => this.update());
 						}
 					});
 			});
@@ -651,7 +756,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 						} else {
 							void this.plugin
 								.saveSettings()
-								.then(() => this.display());
+								.then(() => this.update());
 						}
 					}
 				});

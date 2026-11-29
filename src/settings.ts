@@ -30,6 +30,7 @@ export const EMPTY_METADATA_CACHE: OpenProjectMetadataCache = {
 	priorities: [],
 	categories: [],
 	projectTypeIds: {},
+	warnings: [],
 };
 
 export function createDefaultFilter(index = 1): SyncFilterRule {

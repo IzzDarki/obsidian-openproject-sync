@@ -20,7 +20,7 @@ This roadmap outlines the architecture, design principles, and phased milestones
 
 4. **Secure Credential Storage & Cross-Platform Networking**
    - Uses a personal **OpenProject API Token** (**My account → Access tokens → + API Token**) authenticated via HTTP Basic Auth (`apikey:<token>`).
-   - Stored using Obsidian's native **`SecretStorage` / `SecretComponent`** (Obsidian ≥ `1.11.4`), so `data.json` only stores the secret reference ID and never the plaintext token.
+   - Stored using Obsidian's native **`SecretStorage` / `SecretComponent`** (available since `1.11.4`; this plugin now requires `1.13.4` for declarative settings), so `data.json` only stores the secret reference ID and never the plaintext token.
    - Uses Obsidian's `requestUrl` API (`isDesktopOnly: false`) for desktop and mobile compatibility without CORS issues.
 
 5. **Periodic & Manual Sync + Direction Controls**
@@ -34,7 +34,7 @@ This roadmap outlines the architecture, design principles, and phased milestones
 ### Milestone 1 — Foundation, Auth & Filter Scoping (`v0.1.0`)
 **Goal:** Establish plugin scaffolding, secure OpenProject connection, and metadata discovery.
 
-- [x] Update `manifest.json` (`id: "openproject-sync"`, `minAppVersion: "1.11.4"`, `isDesktopOnly: false`) and clean up starter template code in `src/main.ts`.
+- [x] Update `manifest.json` (`id: "openproject-sync"`, `minAppVersion: "1.13.4"`, `isDesktopOnly: false`) and clean up starter template code in `src/main.ts`.
 - [x] Implement `OpenProjectClient` (`src/api/openproject-client.ts`) using `requestUrl` and `app.secretStorage.getSecret(...)`:
   - `GET /api/v3/users/me` for connection testing.
   - Paginated `GET /api/v3/work_packages` (`pageSize=100`, `offset=1..N`) with URL-encoded JSON `filters`.

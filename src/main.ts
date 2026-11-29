@@ -40,7 +40,7 @@ export default class OpenProjectSyncPlugin extends Plugin {
 			(update) => this.updateSyncStatus(update),
 		);
 		registerCommands(this);
-		this.addRibbonIcon('refresh-cw', 'Sync OpenProject now', () => {
+		this.addRibbonIcon('kanban', 'Sync OpenProject work packages now', () => {
 			void this.runManualSync();
 		});
 		this.updateAutoSyncInterval();

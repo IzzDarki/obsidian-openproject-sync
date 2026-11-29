@@ -137,6 +137,7 @@ export interface OpenProjectMetadataCache {
 	priorities: OpenProjectPriority[];
 	categories: OpenProjectCategory[];
 	projectTypeIds?: Record<number, number[]>;
+	warnings?: string[];
 }
 
 export type FilterStatusScope = 'open' | 'closed' | 'all' | 'custom';

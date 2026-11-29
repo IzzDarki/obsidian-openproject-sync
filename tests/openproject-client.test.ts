@@ -22,7 +22,7 @@ void describe('buildWorkPackageFilters', () => {
 		const filter = createDefaultFilter(1);
 		filter.assignedToMe = true;
 		filter.statusScope = 'open';
-		filter.projectIds = [10, 20];
+		filter.projectIds = [10];
 		filter.typeIds = [1];
 		filter.categoryIds = [5];
 
@@ -31,7 +31,7 @@ void describe('buildWorkPackageFilters', () => {
 		assert.deepEqual(result.value, [
 			{ assignee: { operator: '=', values: ['me'] } },
 			{ status: { operator: 'o', values: [] } },
-			{ project: { operator: '=', values: ['10', '20'] } },
+			{ project: { operator: '=', values: ['10'] } },
 			{ type: { operator: '=', values: ['1'] } },
 			{ category: { operator: '=', values: ['5'] } },
 		]);
@@ -59,9 +59,196 @@ void describe('buildWorkPackageFilters', () => {
 		assert.equal(result.isFailure(), true);
 		assert.ok(result.value instanceof OpenProjectApiError);
 	});
+
+	void it('requires exactly one project when a category filter is selected', () => {
+		const filter = createDefaultFilter(1);
+		filter.categoryIds = [5];
+
+		const noProjectResult = buildWorkPackageFilters(filter);
+		assert.equal(noProjectResult.isFailure(), true);
+		assert.ok(noProjectResult.value instanceof OpenProjectApiError);
+		assert.match(
+			noProjectResult.value.message,
+			/select exactly one project/,
+		);
+
+		filter.projectIds = [10, 20];
+		const multipleProjectsResult = buildWorkPackageFilters(filter);
+		assert.equal(multipleProjectsResult.isFailure(), true);
+		assert.ok(multipleProjectsResult.value instanceof OpenProjectApiError);
+		assert.match(
+			multipleProjectsResult.value.message,
+			/select exactly one project/,
+		);
+	});
+
+	void it('requires one project for category filters in custom JSON', () => {
+		const filter = createDefaultFilter(1);
+		filter.customFiltersJson =
+			'[{"category":{"operator":"=","values":["5"]}}]';
+
+		const result = buildWorkPackageFilters(filter);
+		assert.equal(result.isFailure(), true);
+		assert.ok(result.value instanceof OpenProjectApiError);
+		assert.match(result.value.message, /select exactly one project/);
+	});
 });
 
 void describe('OpenProjectClient', () => {
+	void it('loads project categories and types through workspace endpoints', async () => {
+		const paths: string[] = [];
+		const client = new OpenProjectClient({
+			getBaseUrl: () => 'https://op.example.com',
+			getApiToken: () => 'token',
+			requester: async ({ url }) => {
+				const path = new URL(url).pathname;
+				paths.push(path);
+
+				if (path === '/api/v3/users/me') {
+					return { status: 200, text: '', json: { name: 'Alex' } };
+				}
+
+				let elements: unknown[] = [];
+				if (path === '/api/v3/projects') {
+					elements = [{ id: 11, identifier: 'demo', name: 'Demo' }];
+				} else if (path === '/api/v3/workspaces/11/categories') {
+					elements = [{ id: 5, name: 'Feature' }];
+				} else if (path === '/api/v3/workspaces/11/types') {
+					elements = [{ id: 2, name: 'Task' }];
+				}
+
+				return {
+					status: 200,
+					text: '',
+					json: {
+						_type: 'Collection',
+						total: elements.length,
+						count: elements.length,
+						pageSize: 100,
+						offset: 1,
+						_embedded: { elements },
+					},
+				};
+			},
+		});
+
+		const result = await client.fetchMetadata();
+
+		assert.equal(result.isSuccess(), true);
+		assert.deepEqual(
+			result.getOrThrow().categories.map((category) => category.id),
+			[5],
+		);
+		assert.ok(paths.includes('/api/v3/workspaces/11/categories'));
+		assert.ok(paths.includes('/api/v3/workspaces/11/types'));
+		assert.ok(!paths.includes('/api/v3/projects/11/categories'));
+	});
+
+	void it('keeps metadata refresh successful when category loading returns a server error', async () => {
+		const client = new OpenProjectClient({
+			getBaseUrl: () => 'https://op.example.com',
+			getApiToken: () => 'token',
+			requester: async ({ url }) => {
+				const path = new URL(url).pathname;
+				if (path === '/api/v3/users/me') {
+					return { status: 200, text: '', json: { name: 'Alex' } };
+				}
+				if (path === '/api/v3/workspaces/11/categories') {
+					return {
+						status: 500,
+						text: '',
+						json: {
+							message: "An internal error has occurred. Undefined method 'categories' for nil",
+						},
+					};
+				}
+
+				let elements: unknown[] = [];
+				if (path === '/api/v3/projects') {
+					elements = [{ id: 11, identifier: 'demo', name: 'Demo' }];
+				}
+
+				return {
+					status: 200,
+					text: '',
+					json: {
+						_type: 'Collection',
+						total: elements.length,
+						count: elements.length,
+						pageSize: 100,
+						offset: 1,
+						_embedded: { elements },
+					},
+				};
+			},
+		});
+
+		const result = await client.fetchMetadata();
+
+		assert.equal(result.isSuccess(), true);
+		assert.equal(result.getOrThrow().categories.length, 0);
+		assert.match(
+			result.getOrThrow().warnings?.[0] ?? '',
+			/GET \/api\/v3\/workspaces\/11\/categories/,
+		);
+	});
+
+	void it('avoids the deprecated category route and falls back for types on workspace 404s', async () => {
+		const paths: string[] = [];
+		const client = new OpenProjectClient({
+			getBaseUrl: () => 'https://op.example.com',
+			getApiToken: () => 'token',
+			requester: async ({ url }) => {
+				const path = new URL(url).pathname;
+				paths.push(path);
+
+				if (path === '/api/v3/users/me') {
+					return { status: 200, text: '', json: { name: 'Alex' } };
+				}
+				if (path === '/api/v3/workspaces/11/categories') {
+					return {
+						status: 404,
+						text: '',
+						json: { message: 'Not found.' },
+					};
+				}
+				if (path === '/api/v3/workspaces/11/types') {
+					return {
+						status: 404,
+						text: '',
+						json: { message: 'Not found.' },
+					};
+				}
+
+				let elements: unknown[] = [];
+				if (path === '/api/v3/projects') {
+					elements = [{ id: 11, identifier: 'demo', name: 'Demo' }];
+				} else if (path === '/api/v3/projects/11/types') {
+					elements = [{ id: 2, name: 'Task' }];
+				}
+
+				return {
+					status: 200,
+					text: '',
+					json: {
+						_type: 'Collection',
+						total: elements.length,
+						count: elements.length,
+						pageSize: 100,
+						offset: 1,
+						_embedded: { elements },
+					},
+				};
+			},
+		});
+
+		const result = await client.fetchMetadata();
+
+		assert.equal(result.isSuccess(), true);
+		assert.ok(!paths.includes('/api/v3/projects/11/categories'));
+		assert.ok(paths.includes('/api/v3/projects/11/types'));
+	});
+
 	void it('sends Basic Auth with apikey:<token> and paginates work packages', async () => {
 		const requests: Array<{ url: string; auth?: string }> = [];
 
@@ -124,6 +311,74 @@ void describe('OpenProjectClient', () => {
 		);
 	});
 
+	void it('uses a workspace-scoped endpoint when syncing category filters', async () => {
+		const paths: string[] = [];
+		const client = new OpenProjectClient({
+			getBaseUrl: () => 'https://op.example.com',
+			getApiToken: () => 'token',
+			requester: async ({ url }) => {
+				paths.push(new URL(url).pathname);
+				return {
+					status: 200,
+					text: '',
+					json: {
+						_type: 'Collection',
+						total: 0,
+						count: 0,
+						pageSize: 100,
+						offset: 1,
+						_embedded: { elements: [] },
+					},
+				};
+			},
+		});
+		const filter = createDefaultFilter(1);
+		filter.projectIds = [11];
+		filter.categoryIds = [5];
+		filter.statusScope = 'all';
+		filter.assignedToMe = false;
+
+		const result = await client.fetchWorkPackages(filter);
+
+		assert.equal(result.isSuccess(), true);
+		assert.ok(paths.includes('/api/v3/workspaces/11/work_packages'));
+		assert.ok(!paths.includes('/api/v3/work_packages'));
+	});
+
+	void it('uses a workspace-scoped endpoint for category filters in custom JSON', async () => {
+		const paths: string[] = [];
+		const client = new OpenProjectClient({
+			getBaseUrl: () => 'https://op.example.com',
+			getApiToken: () => 'token',
+			requester: async ({ url }) => {
+				paths.push(new URL(url).pathname);
+				return {
+					status: 200,
+					text: '',
+					json: {
+						_type: 'Collection',
+						total: 0,
+						count: 0,
+						pageSize: 100,
+						offset: 1,
+						_embedded: { elements: [] },
+					},
+				};
+			},
+		});
+		const filter = createDefaultFilter(1);
+		filter.projectIds = [11];
+		filter.customFiltersJson =
+			'[{"category":{"operator":"=","values":["5"]}}]';
+		filter.statusScope = 'all';
+		filter.assignedToMe = false;
+
+		const result = await client.fetchWorkPackages(filter);
+
+		assert.equal(result.isSuccess(), true);
+		assert.ok(paths.includes('/api/v3/workspaces/11/work_packages'));
+	});
+
 	void it('returns failure Result with OpenProject API error message', async () => {
 		const client = new OpenProjectClient({
 			getBaseUrl: () => 'https://op.example.com',
@@ -140,7 +395,7 @@ void describe('OpenProjectClient', () => {
 		assert.ok(result.value instanceof OpenProjectApiError);
 		assert.match(
 			result.value.message,
-			/OpenProject API error \(401\): You are not authenticated\./,
+			/OpenProject API error \(401\) at GET \/api\/v3\/users\/me: You are not authenticated\./,
 		);
 	});
 });
