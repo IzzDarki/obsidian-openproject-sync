@@ -4,8 +4,8 @@ This roadmap outlines the architecture, design principles, and phased milestones
 
 ## High-Level Architecture & Core Principles
 
-1. **Deterministic, Idempotent Sync (OpenProject → Obsidian first)**
-   - In OpenProject → Obsidian mode, a sync's output depends solely on the current OpenProject server state and plugin settings — independent of prior vault state.
+1. **Idempotent Pull Sync (OpenProject → Obsidian)**
+   - Repeated syncs update mapped content from current OpenProject state without unnecessary writes, while preserving unrelated note properties and configured transition timestamps.
    - Every synced work package is identified by an anchor frontmatter property (default: `openproject_id`), rather than by filename alone.
    - When a work package is deleted in OpenProject or no longer matches a filter, its corresponding note in that filter's folder is removed from Obsidian (using `app.fileManager.trashFile` by default so deletions are recoverable via Obsidian Trash).
 
@@ -23,9 +23,10 @@ This roadmap outlines the architecture, design principles, and phased milestones
    - Stored using Obsidian's native **`SecretStorage` / `SecretComponent`** (available since `1.11.4`; this plugin now requires `1.13.4` for declarative settings), so `data.json` only stores the secret reference ID and never the plaintext token.
    - Uses Obsidian's `requestUrl` API (`isDesktopOnly: false`) for desktop and mobile compatibility without CORS issues.
 
-5. **Periodic & Manual Sync + Direction Controls**
-   - Supports **periodic background syncing** on a configurable interval (`this.registerInterval`), optional sync on startup, and manual commands (**Sync now**, **Sync filter…**).
-   - Designed from day one with explicit **direction controls** so OpenProject → Obsidian and Obsidian → OpenProject can each be independently enabled or disabled.
+5. **Pull-Only Sync**
+   - OpenProject is the source of truth. The plugin reads work packages and reconciles notes in the vault.
+   - Supports **periodic background syncing** on a configurable interval (`this.registerInterval`), optional sync on startup, and manual commands (**Sync all filters now**, **Sync specific filter**).
+   - No two-way synchronization, push endpoints, or direction controls are planned.
 
 ---
 
@@ -37,8 +38,8 @@ This roadmap outlines the architecture, design principles, and phased milestones
 - [x] Update `manifest.json` (`id: "openproject-sync"`, `minAppVersion: "1.13.4"`, `isDesktopOnly: false`) and clean up starter template code in `src/main.ts`.
 - [x] Implement `OpenProjectClient` (`src/api/openproject-client.ts`) using `requestUrl` and `app.secretStorage.getSecret(...)`:
   - `GET /api/v3/users/me` for connection testing.
-  - Paginated `GET /api/v3/work_packages` (`pageSize=100`, `offset=1..N`) with URL-encoded JSON `filters`.
-  - Metadata discovery endpoints (`/projects`, `/types`, `/statuses`, `/priorities`, `/projects/{id}/categories`) to power settings UI dropdowns.
+  - Paginated work-package requests with URL-encoded JSON `filters`; category-filtered requests use project/workspace context.
+  - Metadata discovery endpoints (`/projects`, `/types`, `/statuses`, `/priorities`, workspace types and categories) to power settings UI dropdowns.
 - [x] Build Settings UI connection section with `SecretComponent` for the API token and a **Test connection & refresh metadata** button.
 - [x] Define multi-filter configuration model:
   - Per-filter target vault folder (with validation against duplicate/overlapping folders).
@@ -52,14 +53,13 @@ This roadmap outlines the architecture, design principles, and phased milestones
 - [x] Define global mapping rule schema (`src/types.ts`, `src/settings.ts`):
   - OpenProject source attribute (`id`, `subject`, `status`, `type`, `priority`, `category`, `project`, `assignee`, `author`, `version`, `startDate`, `dueDate`, `estimatedTime`, `percentageDone`, `createdAt`, `updatedAt`, `url`).
   - Target Obsidian frontmatter property name.
-  - Per-field direction permission (`both`, `pull_only`, `push_only`, clamped by global direction settings).
+  - Pull mappings from OpenProject attributes to frontmatter properties. Mapping direction is currently OpenProject → Obsidian only.
 - [x] Implement value transformers (`src/mapping/transformers.ts`):
   - `passthrough` (direct string/number/date)
   - `map` (custom value lookup table, e.g., `"In progress"` → `"doing"`, `"Closed"` → `"done"`, with configurable unmapped fallback)
   - `boolean_status` (maps OpenProject `status.isClosed` → `completed: true/false`)
-  - `duration_hours` (converts ISO 8601 duration like `PT2H30M` ↔ numeric hours `2.5`)
+  - `duration_hours` (converts ISO 8601 duration like `PT2H30M` to numeric hours `2.5`)
   - `date` (`YYYY-MM-DD` normalization)
-  - `wikilink` (optional `[[Value]]` formatting)
 - [x] Ship out-of-the-box default mappings and one-click **building-block presets** (e.g., *Standard Task Frontmatter*, *Obsidian Tasks `completed` boolean*, *Time Estimate in Hours*) in the settings tab.
 
 ---
@@ -78,38 +78,22 @@ This roadmap outlines the architecture, design principles, and phased milestones
 
 ---
 
-### Milestone 4 — Reverse Direction (Obsidian → OpenProject) & Bidirectional Controls (`v0.4.0`)
-**Goal:** Enable controlled pushing from Obsidian back to OpenProject with independent direction switches.
+### Milestone 4 — Quality, Documentation & Community Release Prep (`v0.4.0`)
+**Goal:** Harden the completed pull-only sync, document it for users, and prepare a compliant release.
 
-- [ ] Add independent direction toggles in settings:
-  - Toggle **Sync from OpenProject → Obsidian** (on/off).
-  - Toggle **Sync from Obsidian → OpenProject** (on/off).
-- [ ] Track last-synced snapshots/baselines (`lockVersion`, `updatedAt`, mapped field hashes) in plugin data to detect local vs. remote changes accurately.
-- [ ] Implement `PATCH /api/v3/work_packages/{id}` (`src/sync/push-sync.ts`):
-  - Resolve human-readable mapped values back to OpenProject `_links.<resource>.href` IDs using cached metadata and reverse value maps.
-  - Push scalar properties (`subject`, `startDate`, `dueDate`, `estimatedTime`, `percentageDone`) and Markdown `description.raw`.
-  - Respect read-only fields (`id`, `url`, `createdAt`, `updatedAt`, `author`) and workflow/schema writability.
-- [ ] Handle `lockVersion` optimistic locking conflicts (`409 Conflict`) with a configurable conflict policy (`Skip & notify`, `OpenProject wins`, `Obsidian wins`).
-- [ ] Add **Push active note to OpenProject** command and dry-run/sync summary notices.
+- [x] Maintain focused automated tests for API filter serialization, mapping/transforms, note reconciliation and pruning, and sync orchestration using the existing Node.js test runner.
+- [x] Configure CI to run `npm test`, `npm run lint`, and `npm run build` for every change.
+- [x] Replace the starter-template `README.md` with setup, API token, filter, mapping, privacy, and troubleshooting documentation.
+- [x] Check manifest/version compatibility, `versions.json`, release automation, and community-plugin metadata requirements.
+- [ ] Manually verify installation and behavior in desktop and mobile vaults.
+- [ ] Prepare release artifacts (`main.js`, `manifest.json`, and optional `styles.css`) and a draft GitHub release after manual verification.
 
 ---
 
-### Milestone 5 — Quality, Testing & Community Release Prep (`v0.5.0`)
-**Goal:** Harden reliability, test coverage, and compliance with Obsidian Community Plugin guidelines.
-
-- [ ] Automated unit test suite (`vitest`) covering filter serialization, value transformers, mapper round-trips, HTML-to-Markdown description fallback, and idempotent folder reconciliation (including pruning/deletion).
-- [ ] Pass `npm run lint` (`eslint-plugin-obsidianmd`) and `npm run build` (`tsc -noEmit` + `esbuild` production bundle) cleanly.
-- [ ] Write user documentation (`README.md`) covering OpenProject API token setup, `SecretStorage` configuration, filter setup, and mapping examples.
-- [ ] Manual verification across Desktop and Mobile vaults, then prepare GitHub release artifacts (`main.js`, `manifest.json`, `styles.css`).
-
----
-
-## Future Roadmap (`v0.6.0+`)
+## Future Roadmap (`v0.5.0+`)
 
 - **Work Package Relationships as Frontmatter Wikilinks**:
   - Fetch work package relations (`GET /api/v3/work_packages/{id}/relations` and `_links.parent` / `_links.children`) and reconstruct relationships (`parent`, `children`, `relates_to`, `blocks`, `blocked_by`, `precedes`, `follows`, `duplicates`) as Obsidian `[[Note Title]]` wikilinks in frontmatter across synced notes.
-- **Creating New Work Packages from Obsidian**:
-  - Optional creation of new OpenProject work packages (`POST /api/v3/work_packages`) from notes created locally without an `openproject_id`.
 - **OpenProject Custom Fields**:
   - Schema-driven discovery and mapping for custom work package fields (`customField*`).
 - **Comments / Activity Sync**:

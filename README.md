@@ -1,92 +1,109 @@
-# Obsidian Sample Plugin
+# OpenProject Sync
 
-This is a sample plugin for Obsidian (https://obsidian.md).
+OpenProject Sync pulls work packages from an OpenProject instance into an Obsidian vault. Configure filters to choose which work packages to sync and global mappings to choose how their attributes appear in note frontmatter.
 
-This project uses TypeScript to provide type checking and documentation.
-The repo depends on the latest plugin API (obsidian.d.ts) in TypeScript Definition format, which contains TSDoc comments describing what it does.
+**Synchronization is one-way: OpenProject → Obsidian.** The plugin does not create or update work packages in OpenProject.
 
-This sample plugin demonstrates some of the basic functionality the plugin API can do.
+## Features
 
-- Adds a ribbon icon, which shows a Notice when clicked.
-- Adds a command "Open modal (simple)" which opens a Modal.
-- Adds a plugin setting tab to the settings page.
-- Registers a global click event and outputs a Notice on click.
-- Registers a global interval which logs 'setInterval' to the console.
+- Sync multiple named filters into separate vault folders.
+- Map work-package attributes into YAML frontmatter.
+- Use OpenProject's Markdown description as the note body, with HTML conversion as a fallback.
+- Keep notes linked to work packages with an `openproject_id` frontmatter property by default.
+- Run a manual sync, sync a selected filter, or configure startup and periodic sync.
+- Move anchored notes to Obsidian Trash when they no longer match their filter. Unanchored notes are not pruned.
 
-## First time developing plugins?
+## Requirements
 
-Quick starting guide for new plugin devs:
+- Obsidian 1.13.4 or newer.
+- An OpenProject account with permission to view the projects and work packages you want to sync.
+- An OpenProject API token.
 
-- Check if [someone already developed a plugin for what you want](https://obsidian.md/plugins)! There might be an existing plugin similar enough that you can partner up with.
-- Make a copy of this repo as a template with the "Use this template" button (login to GitHub if you don't see it).
-- Clone your repo to a local development folder. For convenience, you can place this folder in your `.obsidian/plugins/your-plugin-name` folder.
-- Install NodeJS, then run `npm i` in the command line under your repo folder.
-- Run `npm run dev` to compile your plugin from `src/main.ts` to `main.js`.
-- Make changes to `src/main.ts` (or create new `.ts` files). Those changes should be automatically compiled into `main.js`.
-- Reload Obsidian to load the new version of your plugin.
-- Enable plugin in settings window.
-- For updates to the Obsidian API run `npm update` in the command line under your repo folder.
+## Install
 
-## Releasing new releases
+Once published to the community plugin catalog, install **OpenProject Sync** from **Settings → Community plugins**.
 
-- Update your `manifest.json` with your new version number, such as `1.0.1`, and the minimum Obsidian version required for your latest release.
-- Update your `versions.json` file with `"new-plugin-version": "minimum-obsidian-version"` so older versions of Obsidian can download an older version of your plugin that's compatible.
-- Create new GitHub release using your new version number as the "Tag version". Use the exact version number, don't include a prefix `v`. See here for an example: https://github.com/obsidianmd/obsidian-sample-plugin/releases
-- Upload the files `manifest.json`, `main.js`, `styles.css` as binary attachments. Note: The manifest.json file must be in two places, first the root path of your repository and also in the release.
-- Publish the release.
+To install a local build, run `npm ci` and `npm run build` from the repository root, then copy `main.js` and `manifest.json` (and `styles.css`, if present) into:
 
-> You can simplify the version bump process by running `npm version patch`, `npm version minor` or `npm version major` after updating `minAppVersion` manually in `manifest.json`.
-> The command will bump version in `manifest.json` and `package.json`, and add the entry for the new version to `versions.json`
-
-## Adding your plugin to the community plugin list
-
-- Check the [plugin guidelines](https://docs.obsidian.md/Plugins/Releasing/Plugin+guidelines).
-- Publish an initial version.
-- Make sure you have a `README.md` file in the root of your repo.
-- Make a pull request at https://github.com/obsidianmd/obsidian-releases to add your plugin.
-
-## How to use
-
-- Clone this repo.
-- Make sure your NodeJS is at least v18 (`node --version`).
-- `npm i` to install dependencies.
-- `npm run dev` to start compilation in watch mode.
-
-## Manually installing the plugin
-
-- Copy over `main.js`, `styles.css`, `manifest.json` to your vault `VaultFolder/.obsidian/plugins/your-plugin-id/`.
-
-## Improve code quality with eslint
-
-- [ESLint](https://eslint.org/) is a tool that analyzes your code to quickly find problems. You can run ESLint against your plugin to find common bugs and ways to improve your code.
-- This project already has eslint preconfigured, you can invoke a check by running`npm run lint`
-- Together with a custom eslint [plugin](https://github.com/obsidianmd/eslint-plugin) for Obsidan specific code guidelines.
-- A GitHub action is preconfigured to automatically lint every commit on all branches.
-
-## Funding URL
-
-You can include funding URLs where people who use your plugin can financially support it.
-
-The simple way is to set the `fundingUrl` field to your link in your `manifest.json` file:
-
-```json
-{
-	"fundingUrl": "https://buymeacoffee.com"
-}
+```text
+<Vault>/.obsidian/plugins/openproject-sync/
 ```
 
-If you have multiple URLs, you can also do:
+Reload Obsidian and enable the plugin in **Settings → Community plugins**.
 
-```json
-{
-	"fundingUrl": {
-		"Buy Me a Coffee": "https://buymeacoffee.com",
-		"GitHub Sponsor": "https://github.com/sponsors",
-		"Patreon": "https://www.patreon.com/"
-	}
-}
+## Configure the connection
+
+1. In OpenProject, create an API token from **My account → Access tokens**.
+2. In Obsidian, open **Settings → Community plugins → OpenProject Sync**.
+3. Enter your OpenProject instance URL, for example `https://openproject.example.com`.
+4. Select or create a secret for the API token using the **API token** control. The token is stored through Obsidian's SecretStorage; the plugin settings keep only the secret reference.
+5. Select **Test & refresh** to verify the connection and load metadata for filter options.
+
+The plugin authenticates with OpenProject API v3 using HTTP Basic authentication (`apikey:<token>`). Keep the token private and revoke it in OpenProject if it is exposed.
+
+## Configure filters
+
+Add a filter under **Sync filters** and configure:
+
+- **Name** and **target folder** for the notes.
+- Whether the filter is enabled.
+- Assigned-to-me, status, project, type, and category criteria, or custom API v3 filter JSON.
+
+Each enabled filter needs a distinct, non-overlapping target folder. Category filters require exactly one selected project because OpenProject evaluates categories in project context.
+
+The **Sync specific filter** command lets you choose one enabled filter. **Sync all filters now** and the ribbon button run all enabled filters.
+
+## Configure mappings
+
+Mapping rules are global and apply to all filters. Each rule selects an OpenProject attribute, a frontmatter property name, and a transformation. Defaults include:
+
+| OpenProject value | Frontmatter property | Behavior |
+|---|---|---|
+| Subject | `Title` | Copied as text |
+| Status | `Status` | Copied as text |
+| Project, type, priority, category, assignee | Corresponding properties | Copied as text |
+| Start date | `Planned` | Normalized date |
+| Due date | `Due` | Date and time |
+| Work-package URL | `OpenProject URL` | Copied as text |
+| Status transition | `Done` / `Cancelled` | Writes a timestamp for configured trigger values |
+
+Available transformations include as-is, custom value map, boolean status, duration in hours, date, date and time, and transition timestamp. Existing transition timestamps are preserved during later syncs.
+
+## Sync behavior
+
+- Sync is pull-only. Note edits are not sent to OpenProject.
+- Existing notes are matched by the configured anchor property, not by filename.
+- New filenames use `{{id}} - {{subject}}` by default. Invalid filename characters are sanitized, and unrelated notes are not overwritten.
+- When a work package no longer matches a filter or has been deleted, its anchored note in that filter's folder is moved to Obsidian Trash. This behavior applies only to notes carrying the configured anchor property.
+- Set the periodic sync interval to `0` to disable it. Startup sync is optional.
+- Sync status and manual results appear in Obsidian.
+
+## Privacy
+
+The plugin sends requests to the OpenProject instance you configure to test the connection, refresh metadata, and fetch work packages for your filters. It does not send note contents, does not upload vault data, and does not include telemetry.
+
+## Development
+
+Use Node.js 18 or newer and npm:
+
+```bash
+npm ci
+npm run dev
+npm test
+npm run lint
+npm run build
 ```
 
-## API Documentation
+`npm run dev` watches TypeScript sources and rebuilds `main.js`. Tests use Node's built-in test runner with an Obsidian API stub. The production build type-checks and bundles the plugin. Generated `main.js` and test output are ignored by Git.
 
-See https://docs.obsidian.md
+## Troubleshooting
+
+- **Connection fails:** check the instance URL, API token secret selection, and OpenProject permissions; then select **Test & refresh**.
+- **Projects or filter choices are missing:** refresh metadata and confirm the token can view those resources.
+- **A category filter is rejected:** select exactly one project or remove the category condition.
+- **A sync folder is rejected:** give each enabled filter its own non-overlapping target folder.
+- **Changes do not appear in Obsidian:** run a manual sync and check the status bar or notice for filter-specific errors.
+
+## Releasing
+
+Update the plugin version in `manifest.json` and add its minimum Obsidian version to `versions.json` when preparing a release. Create a Git tag exactly matching that version, without a leading `v`. The GitHub release workflow builds the plugin and creates a draft release; attach or verify `main.js`, `manifest.json`, and `styles.css` if present before publishing.

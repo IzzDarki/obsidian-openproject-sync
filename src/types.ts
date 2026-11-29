@@ -120,8 +120,6 @@ export interface OpenProjectCollection<T> {
 	_type: 'Collection';
 	total: number;
 	count: number;
-	pageSize: number;
-	offset: number;
 	_embedded: {
 		elements: T[];
 	};

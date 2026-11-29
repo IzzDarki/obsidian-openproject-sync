@@ -355,6 +355,7 @@ export class OpenProjectClient {
 	): Promise<Result<T[], OpenProjectApiError>> {
 		const pageSize = 100;
 		let offset = 1;
+		let expectedTotal: number | null = null;
 		const allElements: T[] = [];
 
 		while (true) {
@@ -373,10 +374,38 @@ export class OpenProjectClient {
 
 			const collection = pageRes.value as OpenProjectCollection<T>;
 			const elements = collection._embedded?.elements ?? [];
+			if (
+				!Number.isSafeInteger(collection.total) ||
+				collection.total < 0 ||
+				!Number.isSafeInteger(collection.count) ||
+				collection.count !== elements.length
+			) {
+				return failure(
+					new OpenProjectApiError(
+						`OpenProject returned invalid pagination metadata for GET ${path} (page ${offset}).`,
+					),
+				);
+			}
+			if (expectedTotal === null) {
+				expectedTotal = collection.total;
+			} else if (collection.total !== expectedTotal) {
+				return failure(
+					new OpenProjectApiError(
+						`OpenProject collection total changed from ${expectedTotal} to ${collection.total} while fetching GET ${path}; retry the sync.`,
+					),
+				);
+			}
 			allElements.push(...elements);
 
-			if (allElements.length >= collection.total || elements.length === 0) {
+			if (allElements.length >= expectedTotal) {
 				break;
+			}
+			if (elements.length === 0) {
+				return failure(
+					new OpenProjectApiError(
+						`OpenProject pagination ended early for GET ${path}: received ${allElements.length} of ${expectedTotal} collection elements.`,
+					),
+				);
 			}
 			offset += 1;
 		}

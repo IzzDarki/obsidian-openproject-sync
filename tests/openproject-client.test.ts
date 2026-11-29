@@ -56,7 +56,7 @@ void describe('buildWorkPackageFilters', () => {
 		const filter = createDefaultFilter(1);
 		filter.customFiltersJson = '{bad json';
 		const result = buildWorkPackageFilters(filter);
-		assert.equal(result.isFailure(), true);
+		assert.ok(result.isFailure());
 		assert.ok(result.value instanceof OpenProjectApiError);
 	});
 
@@ -331,6 +331,139 @@ void describe('OpenProjectClient', () => {
 			requests[0]?.auth,
 			`Basic ${Buffer.from('apikey:secret-token-123').toString('base64')}`,
 		);
+	});
+
+	void it('fetches all pages of an unfiltered 190-work-package result', async () => {
+		const offsets: number[] = [];
+		const filters: Array<string | null> = [];
+		const client = new OpenProjectClient({
+			getBaseUrl: () => 'https://op.example.com',
+			getApiToken: () => 'token',
+			requester: async ({ url }) => {
+				const parsedUrl = new URL(url);
+				const offset = Number(parsedUrl.searchParams.get('offset'));
+				offsets.push(offset);
+				filters.push(parsedUrl.searchParams.get('filters'));
+				const startId = (offset - 1) * 100 + 1;
+				const elements = Array.from(
+					{ length: Math.min(100, 190 - startId + 1) },
+					(_, index) => {
+						const id = startId + index;
+						return {
+							id,
+							lockVersion: 1,
+							subject: `Package ${id}`,
+							_links: { self: { href: `/api/v3/work_packages/${id}` } },
+						};
+					},
+				);
+				return {
+					status: 200,
+					text: '',
+					json: {
+						_type: 'Collection',
+						total: 190,
+						count: elements.length,
+						_embedded: { elements },
+					},
+				};
+			},
+		});
+		const filter = createDefaultFilter(2);
+		filter.assignedToMe = false;
+		filter.statusScope = 'all';
+
+		const result = await client.fetchWorkPackages(filter);
+
+		assert.equal(result.isSuccess(), true);
+		assert.equal(result.getOrThrow().length, 190);
+		assert.deepEqual(offsets, [1, 2]);
+		assert.deepEqual(filters, ['[]', '[]']);
+	});
+
+	void it('fails instead of returning a partial collection when pagination ends early', async () => {
+		const client = new OpenProjectClient({
+			getBaseUrl: () => 'https://op.example.com',
+			getApiToken: () => 'token',
+			requester: async ({ url }) => {
+				const offset = Number(new URL(url).searchParams.get('offset'));
+				const elements = Array.from(
+					{ length: offset === 1 ? 100 : offset === 2 ? 20 : 0 },
+					(_, index) => {
+						const id = (offset - 1) * 100 + index + 1;
+						return {
+							id,
+							lockVersion: 1,
+							subject: `Package ${id}`,
+							_links: { self: { href: `/api/v3/work_packages/${id}` } },
+						};
+					},
+				);
+				return {
+					status: 200,
+					text: '',
+					json: {
+						_type: 'Collection',
+						total: 190,
+						count: elements.length,
+						_embedded: { elements },
+					},
+				};
+			},
+		});
+		const filter = createDefaultFilter(2);
+		filter.assignedToMe = false;
+		filter.statusScope = 'all';
+
+		const result = await client.fetchWorkPackages(filter);
+
+		assert.ok(result.isFailure());
+		assert.ok(result.value instanceof OpenProjectApiError);
+		assert.match(
+			result.value.message,
+			/received 120 of 190 collection elements/,
+		);
+	});
+
+	void it('fails when the collection total changes while pages are being fetched', async () => {
+		const client = new OpenProjectClient({
+			getBaseUrl: () => 'https://op.example.com',
+			getApiToken: () => 'token',
+			requester: async ({ url }) => {
+				const offset = Number(new URL(url).searchParams.get('offset'));
+				const elements = Array.from(
+					{ length: offset === 1 ? 100 : 20 },
+					(_, index) => {
+						const id = (offset - 1) * 100 + index + 1;
+						return {
+							id,
+							lockVersion: 1,
+							subject: `Package ${id}`,
+							_links: { self: { href: `/api/v3/work_packages/${id}` } },
+						};
+					},
+				);
+				return {
+					status: 200,
+					text: '',
+					json: {
+						_type: 'Collection',
+						total: offset === 1 ? 190 : 120,
+						count: elements.length,
+						_embedded: { elements },
+					},
+				};
+			},
+		});
+		const filter = createDefaultFilter(2);
+		filter.assignedToMe = false;
+		filter.statusScope = 'all';
+
+		const result = await client.fetchWorkPackages(filter);
+
+		assert.ok(result.isFailure());
+		assert.ok(result.value instanceof OpenProjectApiError);
+		assert.match(result.value.message, /total changed from 190 to 120/);
 	});
 
 	void it('uses a workspace-scoped endpoint when syncing category filters', async () => {
