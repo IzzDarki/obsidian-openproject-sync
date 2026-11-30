@@ -20,7 +20,7 @@ void describe('normalizeBaseUrl', () => {
 void describe('buildWorkPackageFilterSets', () => {
 	void it('builds assignee, status, project, type, and category filters', () => {
 		const filter = createDefaultFilterRule(1);
-		filter.assignedToMe = true;
+		filter.assigneeValues = ['me'];
 		filter.statusScope = 'open';
 		filter.projectIds = [10];
 		filter.typeIds = [1];
@@ -39,9 +39,44 @@ void describe('buildWorkPackageFilterSets', () => {
 		]);
 	});
 
+	void it('matches any selected assignee, including Me', () => {
+		const filter = createDefaultFilterRule(2);
+		filter.assigneeValues = ['me', 17, 29];
+		filter.statusScope = 'all';
+		filter.projectIds = [10];
+
+		const result = buildWorkPackageFilterSets(filter);
+
+		assert.equal(result.isSuccess(), true);
+		assert.deepEqual(result.value, [
+			[
+				{ assignee: { operator: '=', values: ['me', '17', '29'] } },
+				{ project: { operator: '=', values: ['10'] } },
+			],
+		]);
+	});
+
+	void it('requires one project for specific assignee filters but allows Me globally', () => {
+		const filter = createDefaultFilterRule(2);
+		filter.assigneeValues = [17];
+		filter.statusScope = 'all';
+
+		const invalidResult = buildWorkPackageFilterSets(filter);
+		assert.ok(invalidResult.isFailure());
+		assert.ok(invalidResult.value instanceof OpenProjectApiError);
+		const error = invalidResult.value;
+		assert.match(error.message, /specific assignees/);
+
+		filter.assigneeValues = ['me'];
+		const meResult = buildWorkPackageFilterSets(filter);
+		assert.deepEqual(meResult.getOrThrow(), [
+			[{ assignee: { operator: '=', values: ['me'] } }],
+		]);
+	});
+
 	void it('supports custom status IDs and custom JSON filters', () => {
 		const filter = createDefaultFilterRule(1);
-		filter.assignedToMe = false;
+		filter.assigneeValues = [];
 		filter.statusScope = 'custom';
 		filter.statusIds = [7, 12];
 		filter.customFiltersJson = '[{"priority":{"operator":"=","values":["8"]}}]';
@@ -58,7 +93,7 @@ void describe('buildWorkPackageFilterSets', () => {
 
 	void it('filters overdue work packages by Due Date without adding a Status condition', () => {
 		const filter = createDefaultFilterRule(1);
-		filter.assignedToMe = false;
+		filter.assigneeValues = [];
 		filter.statusScope = 'all';
 		filter.dateScopes = ['overdue'];
 
@@ -74,7 +109,7 @@ void describe('buildWorkPackageFilterSets', () => {
 
 	void it('matches work packages scheduled today with either date missing', () => {
 		const filter = createDefaultFilterRule(1);
-		filter.assignedToMe = false;
+		filter.assigneeValues = [];
 		filter.statusScope = 'all';
 		filter.dateScopes = ['scheduled_today'];
 
@@ -101,7 +136,7 @@ void describe('buildWorkPackageFilterSets', () => {
 
 	void it('matches future-scheduled work packages with an optional Due Date', () => {
 		const filter = createDefaultFilterRule(1);
-		filter.assignedToMe = false;
+		filter.assigneeValues = [];
 		filter.statusScope = 'all';
 		filter.dateScopes = ['scheduled_in_future'];
 
@@ -124,7 +159,7 @@ void describe('buildWorkPackageFilterSets', () => {
 
 	void it('matches work packages with neither Start Date nor Due Date', () => {
 		const filter = createDefaultFilterRule(1);
-		filter.assignedToMe = false;
+		filter.assigneeValues = [];
 		filter.statusScope = 'all';
 		filter.dateScopes = ['undated'];
 
@@ -143,7 +178,7 @@ void describe('buildWorkPackageFilterSets', () => {
 
 	void it('treats multiple selected date phases as OR branches', () => {
 		const filter = createDefaultFilterRule(1);
-		filter.assignedToMe = false;
+		filter.assigneeValues = [];
 		filter.statusScope = 'all';
 		filter.dateScopes = ['scheduled_today', 'overdue'];
 
@@ -161,7 +196,7 @@ void describe('buildWorkPackageFilterSets', () => {
 
 	void it('treats all selected date phases as no date restriction', () => {
 		const filter = createDefaultFilterRule(1);
-		filter.assignedToMe = false;
+		filter.assigneeValues = [];
 		filter.statusScope = 'all';
 		filter.dateScopes = [
 			'scheduled_today',
@@ -232,7 +267,11 @@ void describe('OpenProjectClient', () => {
 				queryByPath.set(path, parsedUrl.search);
 
 				if (path === '/api/v3/users/me') {
-					return { status: 200, text: '', json: { name: 'Alex' } };
+					return {
+						status: 200,
+						text: '',
+						json: { id: 7, name: 'Alex' },
+					};
 				}
 
 				let elements: unknown[] = [];
@@ -245,6 +284,21 @@ void describe('OpenProjectClient', () => {
 					elements = [{ id: 5, name: 'Feature' }];
 				} else if (path === '/api/v3/workspaces/11/types') {
 					elements = [{ id: 2, name: 'Task' }];
+				} else if (path === '/api/v3/workspaces/11/available_assignees') {
+					elements = [
+						{
+							id: 7,
+							firstName: 'Alex',
+							lastName: 'Smith',
+							login: 'alex',
+						},
+						{
+							id: 8,
+							firstName: 'Jordan',
+							lastName: 'Jones',
+							login: 'jordan',
+						},
+					];
 				}
 
 				return {
@@ -273,8 +327,14 @@ void describe('OpenProjectClient', () => {
 			result.getOrThrow().projects.map((project) => project.id),
 			[11],
 		);
+		assert.equal(result.getOrThrow().currentUserId, 7);
+		assert.deepEqual(result.getOrThrow().assigneesByProjectId[11], [
+			{ id: 7, name: 'Alex Smith' },
+			{ id: 8, name: 'Jordan Jones' },
+		]);
 		assert.ok(paths.includes('/api/v3/workspaces/11/categories'));
 		assert.ok(paths.includes('/api/v3/workspaces/11/types'));
+		assert.ok(paths.includes('/api/v3/workspaces/11/available_assignees'));
 		assert.ok(!paths.includes('/api/v3/projects/11/categories'));
 		assert.ok(!paths.includes('/api/v3/workspaces/22/categories'));
 		for (const path of [
@@ -283,6 +343,7 @@ void describe('OpenProjectClient', () => {
 			'/api/v3/priorities',
 			'/api/v3/workspaces/11/categories',
 			'/api/v3/workspaces/11/types',
+			'/api/v3/workspaces/11/available_assignees',
 		]) {
 			assert.equal(queryByPath.get(path), '');
 		}
@@ -295,7 +356,7 @@ void describe('OpenProjectClient', () => {
 			requester: async ({ url }) => {
 				const path = new URL(url).pathname;
 				if (path === '/api/v3/users/me') {
-					return { status: 200, text: '', json: { name: 'Alex' } };
+					return { status: 200, text: '', json: { id: 7, name: 'Alex' } };
 				}
 				if (path === '/api/v3/workspaces/11/categories') {
 					return {
@@ -337,6 +398,74 @@ void describe('OpenProjectClient', () => {
 		);
 	});
 
+	void it('keeps metadata refresh successful when project assignees are unavailable', async () => {
+		const client = new OpenProjectClient({
+			getBaseUrl: () => 'https://op.example.com',
+			getApiToken: () => 'token',
+			requester: async ({ url }) => {
+				const path = new URL(url).pathname;
+				if (path === '/api/v3/users/me') {
+					return {
+						status: 200,
+						text: '',
+						json: { id: 7, name: 'Alex' },
+					};
+				}
+				if (path === '/api/v3/workspaces/11/available_assignees') {
+					return {
+						status: 403,
+						text: '',
+						json: {
+							message: 'You are not allowed to see the assignable users.',
+						},
+					};
+				}
+				if (path === '/api/v3/projects') {
+					return {
+						status: 200,
+						text: '',
+						json: {
+							_type: 'Collection',
+							total: 1,
+							count: 1,
+							pageSize: 100,
+							offset: 1,
+							_embedded: {
+								elements: [
+									{ id: 11, identifier: 'demo', name: 'Demo' },
+								],
+							},
+						},
+					};
+				}
+				return {
+					status: 200,
+					text: '',
+					json: {
+						_type: 'Collection',
+						total: 0,
+						count: 0,
+						pageSize: 100,
+						offset: 1,
+						_embedded: { elements: [] },
+					},
+				};
+			},
+		});
+
+		const result = await client.fetchMetadata();
+
+		assert.equal(result.isSuccess(), true);
+		assert.equal(
+			result.getOrThrow().assigneesByProjectId[11],
+			undefined,
+		);
+		assert.match(
+			result.getOrThrow().warnings?.[0] ?? '',
+			/Assignees for project "Demo" could not be loaded/,
+		);
+	});
+
 	void it('falls back to deprecated project metadata routes when workspace routes return 404', async () => {
 		const paths: string[] = [];
 		const client = new OpenProjectClient({
@@ -347,7 +476,7 @@ void describe('OpenProjectClient', () => {
 				paths.push(path);
 
 				if (path === '/api/v3/users/me') {
-					return { status: 200, text: '', json: { name: 'Alex' } };
+					return { status: 200, text: '', json: { id: 7, name: 'Alex' } };
 				}
 				if (path === '/api/v3/workspaces/11/categories') {
 					return {
@@ -363,6 +492,13 @@ void describe('OpenProjectClient', () => {
 						json: { message: 'Not found.' },
 					};
 				}
+				if (path === '/api/v3/workspaces/11/available_assignees') {
+					return {
+						status: 404,
+						text: '',
+						json: { message: 'Not found.' },
+					};
+				}
 
 				let elements: unknown[] = [];
 				if (path === '/api/v3/projects') {
@@ -371,6 +507,8 @@ void describe('OpenProjectClient', () => {
 					elements = [{ id: 5, name: 'Feature' }];
 				} else if (path === '/api/v3/projects/11/types') {
 					elements = [{ id: 2, name: 'Task' }];
+				} else if (path === '/api/v3/projects/11/available_assignees') {
+					elements = [{ id: 8, name: 'Jordan' }];
 				}
 
 				return {
@@ -393,6 +531,10 @@ void describe('OpenProjectClient', () => {
 		assert.equal(result.isSuccess(), true);
 		assert.ok(paths.includes('/api/v3/projects/11/categories'));
 		assert.ok(paths.includes('/api/v3/projects/11/types'));
+		assert.ok(paths.includes('/api/v3/projects/11/available_assignees'));
+		assert.deepEqual(result.getOrThrow().assigneesByProjectId[11], [
+			{ id: 8, name: 'Jordan' },
+		]);
 	});
 
 	void it('sends Basic Auth with apikey:<token> and paginates work packages', async () => {
@@ -442,7 +584,7 @@ void describe('OpenProjectClient', () => {
 		});
 
 		const filter = createDefaultFilterRule(1);
-		filter.assignedToMe = true;
+		filter.assigneeValues = ['me'];
 		filter.statusScope = 'all';
 
 		const result = await client.fetchWorkPackages(filter);
@@ -496,7 +638,7 @@ void describe('OpenProjectClient', () => {
 			},
 		});
 		const filter = createDefaultFilterRule(1);
-		filter.assignedToMe = false;
+		filter.assigneeValues = [];
 		filter.statusScope = 'all';
 		filter.dateScopes = ['scheduled_today'];
 
@@ -548,7 +690,7 @@ void describe('OpenProjectClient', () => {
 			},
 		});
 		const filter = createDefaultFilterRule(2);
-		filter.assignedToMe = false;
+		filter.assigneeValues = [];
 		filter.statusScope = 'all';
 
 		const result = await client.fetchWorkPackages(filter);
@@ -590,7 +732,7 @@ void describe('OpenProjectClient', () => {
 			},
 		});
 		const filter = createDefaultFilterRule(2);
-		filter.assignedToMe = false;
+		filter.assigneeValues = [];
 		filter.statusScope = 'all';
 
 		const result = await client.fetchWorkPackages(filter);
@@ -634,7 +776,7 @@ void describe('OpenProjectClient', () => {
 			},
 		});
 		const filter = createDefaultFilterRule(2);
-		filter.assignedToMe = false;
+		filter.assigneeValues = [];
 		filter.statusScope = 'all';
 
 		const result = await client.fetchWorkPackages(filter);
@@ -669,7 +811,7 @@ void describe('OpenProjectClient', () => {
 		filter.projectIds = [11];
 		filter.categoryIds = [5];
 		filter.statusScope = 'all';
-		filter.assignedToMe = false;
+		filter.assigneeValues = [];
 
 		const result = await client.fetchWorkPackages(filter);
 
@@ -700,7 +842,7 @@ void describe('OpenProjectClient', () => {
 			},
 		});
 		const filter = createDefaultFilterRule(1);
-		filter.assignedToMe = false;
+		filter.assigneeValues = [];
 		filter.statusScope = 'all';
 
 		const result = await client.fetchWorkPackages(filter);
@@ -735,7 +877,7 @@ void describe('OpenProjectClient', () => {
 		filter.customFiltersJson =
 			'[{"category":{"operator":"=","values":["5"]}}]';
 		filter.statusScope = 'all';
-		filter.assignedToMe = false;
+		filter.assigneeValues = [];
 
 		const result = await client.fetchWorkPackages(filter);
 

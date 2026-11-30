@@ -33,7 +33,7 @@ export function registerCommands(plugin: OpenProjectSyncPlugin): void {
 					plugin.settings.cachedMetadata = metadata;
 					await plugin.saveSettings();
 					new Notice(
-						`Connected to OpenProject as ${metadata.currentUserName ?? 'user'} (${metadata.projects.length} projects).`,
+						`Connected to OpenProject as ${metadata.currentUserName ?? 'user'} (${metadata.projects.length} projects).${metadata.warnings?.length ? ` Some filter options may be incomplete: ${metadata.warnings.join(' ')}` : ''}`,
 					);
 				},
 				(err) => {

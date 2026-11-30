@@ -27,6 +27,11 @@ export interface OpenProjectUser {
 	email?: string;
 }
 
+export interface OpenProjectAssignee {
+	id: number;
+	name: string;
+}
+
 /**
  * OpenProject Project resource (/api/v3/projects).
  */
@@ -130,7 +135,9 @@ export interface OpenProjectCollection<T> {
  */
 export interface OpenProjectMetadataCache {
 	lastFetchedAt: string | null;
+	currentUserId: number | null;
 	currentUserName: string | null;
+	assigneesByProjectId: Record<number, OpenProjectAssignee[]>;
 	projects: OpenProjectProject[];
 	types: OpenProjectType[];
 	statuses: OpenProjectStatus[];
@@ -163,7 +170,7 @@ export type OpenProjectFilterEntry = Record<
 export interface SyncFilterRule {
 	id: string;
 	name: string;
-	assignedToMe: boolean;
+	assigneeValues: Array<number | 'me'>;
 	statusScope: FilterStatusScope;
 	dateScopes: FilterDateScope[];
 	statusIds: number[];

@@ -24,7 +24,9 @@ export interface OpenProjectSyncSettings {
 
 export const EMPTY_METADATA_CACHE: OpenProjectMetadataCache = {
 	lastFetchedAt: null,
+	currentUserId: null,
 	currentUserName: null,
+	assigneesByProjectId: {},
 	projects: [],
 	types: [],
 	statuses: [],
@@ -38,7 +40,7 @@ export function createDefaultFilterRule(index = 1): SyncFilterRule {
 	return {
 		id: `filter-rule-${Date.now()}-${index}`,
 		name: index === 1 ? 'Assigned to me' : `Alternative ${index}`,
-		assignedToMe: index === 1,
+		assigneeValues: index === 1 ? ['me'] : [],
 		statusScope: 'open',
 		dateScopes: [],
 		statusIds: [],
@@ -171,7 +173,7 @@ export const DEFAULT_SETTINGS: OpenProjectSyncSettings = {
 				{
 					id: 'default-assigned-alternative',
 					name: 'Assigned to me',
-					assignedToMe: true,
+					assigneeValues: ['me'],
 					statusScope: 'open',
 					dateScopes: [],
 					statusIds: [],
@@ -207,6 +209,9 @@ export function normalizeSettings(
 				...group,
 				alternatives: group.alternatives.map((alternative) => ({
 					...alternative,
+					assigneeValues: Array.isArray(alternative.assigneeValues)
+						? [...alternative.assigneeValues]
+						: [],
 					dateScopes: Array.isArray(alternative.dateScopes)
 						? [...alternative.dateScopes]
 						: [],
@@ -216,6 +221,7 @@ export function normalizeSettings(
 				...group,
 				alternatives: group.alternatives.map((alternative) => ({
 					...alternative,
+					assigneeValues: [...alternative.assigneeValues],
 					statusIds: [...alternative.statusIds],
 					projectIds: [...alternative.projectIds],
 					typeIds: [...alternative.typeIds],

@@ -3,6 +3,7 @@ import {
 	OpenProjectCategory,
 	OpenProjectCollection,
 	OpenProjectFilterEntry,
+	OpenProjectHalLink,
 	OpenProjectMetadataCache,
 	OpenProjectPriority,
 	OpenProjectProject,
@@ -14,6 +15,15 @@ import {
 	SyncFilterRule,
 } from '../types';
 import { failure, Result, success } from '../util/result';
+
+interface AvailableAssigneeResource {
+	id: number;
+	name?: string;
+	firstName?: string;
+	lastName?: string;
+	login?: string;
+	_links?: { self?: OpenProjectHalLink };
+}
 
 export interface HttpResponse {
 	status: number;
@@ -53,6 +63,19 @@ function getLocalDateOffset(date: Date, offsetDays: number): string {
 	);
 }
 
+function getAssigneeName(user: AvailableAssigneeResource): string {
+	const fullName = [user.firstName?.trim(), user.lastName?.trim()]
+		.filter(Boolean)
+		.join(' ');
+	return (
+		user.name?.trim() ||
+		fullName ||
+		user.login?.trim() ||
+		user._links?.self?.title ||
+		`ID ${user.id}`
+	);
+}
+
 /**
  * UTF-8 safe base64 encoder compatible with both browser and mobile runtimes.
  */
@@ -84,9 +107,23 @@ export function buildWorkPackageFilterSets(
 		return failure(categoryScopeError());
 	}
 
-	if (filter.assignedToMe) {
+	if (
+		filter.assigneeValues.some((value) => value !== 'me') &&
+		filter.projectIds.length !== 1
+	) {
+		return failure(
+			new OpenProjectApiError(
+				`Filter "${filter.name}" uses specific assignees but does not select exactly one project. Select one project or clear the assignee filter.`,
+			),
+		);
+	}
+
+	if (filter.assigneeValues.length > 0) {
 		entries.push({
-			assignee: { operator: '=', values: ['me'] },
+			assignee: {
+				operator: '=',
+				values: filter.assigneeValues.map((value) => String(value)),
+			},
 		});
 	}
 
@@ -272,7 +309,7 @@ export class OpenProjectClient {
 	}
 
 	/**
-	 * Fetches projects, types, statuses, priorities, and project categories.
+	 * Fetches project metadata, including each project's available assignees.
 	 */
 	async fetchMetadata(): Promise<
 		Result<OpenProjectMetadataCache, OpenProjectApiError>
@@ -301,6 +338,8 @@ export class OpenProjectClient {
 		const priorities = prioritiesRes.value as OpenProjectPriority[];
 
 		const categoriesById = new Map<number, OpenProjectCategory>();
+		const assigneesByProjectId: OpenProjectMetadataCache['assigneesByProjectId'] =
+			{};
 		const projectTypeIds: Record<number, number[]> = {};
 		const warnings: string[] = [];
 		let categoryLookupFailed = false;
@@ -313,9 +352,13 @@ export class OpenProjectClient {
 						project.id,
 						'categories',
 					);
-			const [categoryRes, projectTypesRes] = await Promise.all([
+			const [categoryRes, projectTypesRes, assigneesRes] = await Promise.all([
 				categoryRequest,
 				this.fetchWorkspaceCollection<OpenProjectType>(project.id, 'types'),
+				this.fetchWorkspaceCollection<AvailableAssigneeResource>(
+					project.id,
+					'available_assignees',
+				),
 			]);
 
 			if (categoryRes?.isFailure()) {
@@ -348,11 +391,27 @@ export class OpenProjectClient {
 					projectTypesRes.value as OpenProjectType[]
 				).map((t) => t.id);
 			}
+
+			if (assigneesRes.isFailure()) {
+				const err = assigneesRes.value as OpenProjectApiError;
+				warnings.push(
+					`Assignees for project "${project.name}" could not be loaded: ${err.message}`,
+				);
+			} else {
+				assigneesByProjectId[project.id] = (
+					assigneesRes.value as AvailableAssigneeResource[]
+				).map((assignee) => ({
+					id: assignee.id,
+					name: getAssigneeName(assignee),
+				}));
+			}
 		}
 
 		return success({
 			lastFetchedAt: new Date().toISOString(),
+			currentUserId: user.id,
 			currentUserName: user.name,
+			assigneesByProjectId,
 			projects,
 			types,
 			statuses,
@@ -369,7 +428,7 @@ export class OpenProjectClient {
 	 */
 	private async fetchWorkspaceCollection<T>(
 		workspaceId: number,
-		resource: 'categories' | 'types',
+		resource: 'categories' | 'types' | 'available_assignees',
 	): Promise<Result<T[], OpenProjectApiError>> {
 		const workspaceResult = await this.fetchCollection<T>(
 			`/api/v3/workspaces/${workspaceId}/${resource}`,

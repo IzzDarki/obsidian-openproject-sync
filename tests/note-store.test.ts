@@ -93,7 +93,7 @@ function makeFilterGroup(folder = 'OpenProject/Assigned'): SyncFilterGroup {
 			{
 				id: 'assigned-alternative',
 				name: 'Assigned',
-				assignedToMe: true,
+				assigneeValues: ['me'],
 				statusScope: 'open',
 				dateScopes: [],
 				statusIds: [],

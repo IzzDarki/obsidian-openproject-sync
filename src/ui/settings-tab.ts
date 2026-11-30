@@ -234,8 +234,8 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 	private getMetadataDescription(): string {
 		const cache = this.plugin.settings.cachedMetadata;
 		return cache.lastFetchedAt
-			? `Connected as ${cache.currentUserName ?? 'unknown'} · ${cache.projects.length} projects, ${cache.types.length} types, ${cache.statuses.length} statuses, ${cache.categories.length} categories.${cache.warnings?.length ? ' Category data could not be fully loaded.' : ''}`
-			: 'Verify credentials and load projects, types, statuses, and categories for filter selection.';
+			? `Connected as ${cache.currentUserName ?? 'unknown'} · ${cache.projects.length} projects, ${cache.types.length} types, ${cache.statuses.length} statuses, ${cache.categories.length} categories.${cache.warnings?.length ? ' Some filter options may be incomplete.' : ''}`
+			: 'Verify credentials and load projects, assignees, types, statuses, and categories for filter selection.';
 	}
 
 	private renderMetadataRefreshSetting(setting: Setting): void {
@@ -254,7 +254,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 									this.plugin.settings.cachedMetadata = metadata;
 									await this.plugin.saveSettings();
 									const warnings = metadata.warnings?.length
-										? ` Category filters may be incomplete: ${metadata.warnings.join(' ')}`
+										? ` Some filter options may be incomplete: ${metadata.warnings.join(' ')}`
 										: '';
 									new Notice(
 										`Connected to OpenProject as ${metadata.currentUserName ?? 'user'} (${metadata.projects.length} projects).${warnings}`,
@@ -573,6 +573,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 									...first,
 									id: `filter-rule-${Date.now()}-${nextIndex}`,
 									name: `Alternative ${nextIndex}`,
+									assigneeValues: [...first.assigneeValues],
 									statusIds: [...first.statusIds],
 									projectIds: [...first.projectIds],
 									typeIds: [...first.typeIds],
@@ -697,7 +698,21 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 			parts.push(dateScopeLabels[dateScope]);
 		}
 
-		if (rule.assignedToMe) parts.push('Assigned to Me');
+		const ruleProjectId =
+			rule.projectIds.length === 1 ? rule.projectIds[0] : undefined;
+		const ruleAssignees =
+			ruleProjectId === undefined
+				? []
+				: (cache.assigneesByProjectId[ruleProjectId] ?? []);
+		const assignees = rule.assigneeValues.map((value) =>
+			value === 'me'
+				? 'Me'
+				: (ruleAssignees.find((assignee) => assignee.id === value)?.name ??
+					`ID ${value}`),
+		);
+		if (assignees.length > 0) {
+			parts.push(`Assignees: ${assignees.join(', ')}`);
+		}
 		if (rule.customFiltersJson.trim()) parts.push('Custom API Conditions');
 
 		return parts.length > 0 ? parts.join(' · ') : 'All Work Packages';
@@ -827,6 +842,16 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 						validCategoryIds.has(id),
 					);
 				}
+				const validAssigneeIds = new Set(
+					filter.projectIds.length === 1
+						? (cache.assigneesByProjectId[filter.projectIds[0] ?? -1] ?? []).map(
+								(assignee) => assignee.id,
+							)
+						: [],
+				);
+				filter.assigneeValues = filter.assigneeValues.filter(
+					(value) => value === 'me' || validAssigneeIds.has(value),
+				);
 				void this.plugin.saveSettings().then(() => {
 					refreshPage();
 				});
@@ -835,15 +860,40 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 			refreshPage,
 		);
 
-		new Setting(cardEl)
-			.setName('Assigned to Me')
-			.setDesc('Only include work packages assigned to the authenticated user.')
-			.addToggle((toggle) =>
-				toggle.setValue(filter.assignedToMe).onChange(async (value) => {
-					filter.assignedToMe = value;
-					await this.plugin.saveSettings();
-				}),
-			);
+		const assigneeProjectId =
+			filter.projectIds.length === 1 ? filter.projectIds[0] : undefined;
+		const availableAssignees =
+			assigneeProjectId === undefined
+				? []
+				: cache.assigneesByProjectId[assigneeProjectId];
+		const assigneeDescription =
+			assigneeProjectId === undefined
+				? 'Select exactly one project to choose other assignees. Me is always available.'
+				: availableAssignees === undefined
+					? 'Assignees could not be loaded for this project. Me is still available.'
+					: availableAssignees.filter(
+								(assignee) => assignee.id !== cache.currentUserId,
+							).length === 0
+						? 'No other assignees are available for this project.'
+						: undefined;
+		const assigneeOptions: Array<{ id: number | 'me'; label: string }> = [
+			{ id: 'me', label: 'Me' },
+			...(availableAssignees ?? [])
+				.filter((assignee) => assignee.id !== cache.currentUserId)
+				.map((assignee) => ({
+					id: assignee.id,
+					label: assignee.name,
+				})),
+		];
+		this.renderMultiSelect(
+			cardEl,
+			'Assignees',
+			assigneeOptions,
+			filter.assigneeValues,
+			undefined,
+			assigneeDescription,
+			refreshPage,
+		);
 
 		this.renderMultiSelect(
 			cardEl,
@@ -954,14 +1004,14 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		options: Array<{ id: T; label: string }>,
 		selectedValues: T[],
 		onChanged?: () => void,
-		emptyDescription?: string,
+		description?: string,
 		refreshPage: () => void = () => this.update(),
 	): void {
 		const setting = new Setting(containerEl).setName(label);
 
 		if (options.length === 0) {
 			setting.setDesc(
-				emptyDescription ??
+				description ??
 					(this.plugin.settings.cachedMetadata.lastFetchedAt
 						? 'No options available for the selected project(s).'
 						: 'Run "Test & Refresh" above to load available options from OpenProject.'),
@@ -983,9 +1033,10 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		}
 
 		setting.setDesc(
-			selectedValues.length === 0
-				? 'All (no restriction)'
-				: `${selectedValues.length} of ${options.length} selected`,
+			description ??
+				(selectedValues.length === 0
+					? 'All (no restriction)'
+					: `${selectedValues.length} of ${options.length} selected`),
 		);
 
 		const unselected = options.filter(

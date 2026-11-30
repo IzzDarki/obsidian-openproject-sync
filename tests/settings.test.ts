@@ -33,19 +33,29 @@ void describe('normalizeSettings', () => {
 		assert.equal(settings.autoSyncIntervalMinutes, 1);
 		assert.equal(settings.periodicSyncEnabled, false);
 		assert.equal(settings.syncOnStartup, false);
+		assert.deepEqual(
+			settings.filterGroups[0]?.alternatives[0]?.assigneeValues,
+			['me'],
+		);
 		assert.ok(Array.isArray(settings.filterGroups));
 		assert.ok(Array.isArray(settings.mappings));
 	});
 
-	void it('defaults a missing date phase selection to all dates', () => {
+	void it('defaults missing selections without migrating the old assigned-to-me flag', () => {
 		const group = createDefaultFilterGroup(1);
 		const alternative = group.alternatives[0];
 		assert.ok(alternative);
 		Reflect.deleteProperty(alternative, 'dateScopes');
+		Reflect.deleteProperty(alternative, 'assigneeValues');
+		Reflect.set(alternative, 'assignedToMe', true);
 
 		const settings = normalizeSettings({ filterGroups: [group] });
 
 		assert.deepEqual(settings.filterGroups[0]?.alternatives[0]?.dateScopes, []);
+		assert.deepEqual(
+			settings.filterGroups[0]?.alternatives[0]?.assigneeValues,
+			[],
+		);
 	});
 });
 
