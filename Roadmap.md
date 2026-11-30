@@ -27,7 +27,7 @@ This roadmap outlines the architecture, design principles, and phased milestones
 
 5. **Pull-Only Sync**
    - OpenProject is the source of truth. The plugin reads work packages and reconciles notes in the vault.
-   - Supports **periodic background syncing** on a configurable interval (`this.registerInterval`), optional sync on startup, and manual commands (**Sync all filters now**, **Sync specific filter group**).
+   - Supports optional **periodic background syncing** on a configurable interval (`this.registerInterval`), optional sync on startup, and manual commands (**Sync all filters now**, **Sync specific filter group**). Periodic and startup sync both default to disabled; manual sync remains available.
    - No two-way synchronization, push endpoints, or direction controls are planned.
 
 ---
@@ -41,11 +41,11 @@ This roadmap outlines the architecture, design principles, and phased milestones
 - [x] Implement `OpenProjectClient` (`src/api/openproject-client.ts`) using `requestUrl` and `app.secretStorage.getSecret(...)`:
   - `GET /api/v3/users/me` for connection testing.
   - Paginated work-package requests with URL-encoded JSON `filters`; category-filtered requests use project/workspace context.
-  - Metadata discovery endpoints (`/projects`, `/types`, `/statuses`, `/priorities`, workspace types and categories) to power settings UI dropdowns.
+  - Metadata discovery endpoints (`/projects`, `/types`, `/statuses`, `/priorities`, workspace types and categories, and project/workspace `available_assignees`) to power settings UI selections. Assignees are loaded only in each selected project context, not from the global users endpoint.
 - [x] Build Settings UI connection section with `SecretComponent` for the API token and a **Test connection & refresh metadata** button.
 - [x] Define filter-group configuration model:
   - Each group owns a target vault folder, validated against duplicate/overlapping folders used by other enabled groups.
-  - Each group's alternatives support assigned-to-me (`assignee = me`), status scope (`open`, `closed`, `all`, or specific statuses), projects, types, categories, and optional raw API v3 JSON filter override.
+  - Each group's alternatives support multiple assignees (including the special **Me** option), status scope (`open`, `closed`, `all`, or specific statuses), projects, types, categories, date phases, and an optional raw API v3 JSON filter override. Named assignees are scoped to exactly one selected project; **Me** remains available without a project selection.
   - Criteria in an alternative are ANDed; results from alternatives in one group are ORed.
 
 ---
@@ -89,6 +89,9 @@ This roadmap outlines the architecture, design principles, and phased milestones
 - [x] Configure CI to run `npm test`, `npm run lint`, and `npm run build` for every change.
 - [x] Replace the starter-template `README.md` with setup, API token, filter, mapping, privacy, and troubleshooting documentation.
 - [x] Check manifest/version compatibility, `versions.json`, release automation, and community-plugin metadata requirements.
+- [x] Keep periodic and startup sync opt-in by default; remove the redundant pull-enable control because the plugin's purpose is pulling work packages into the vault.
+- [x] Add project-scoped multi-assignee filtering, including **Me**, using OpenProject's available-assignees endpoint.
+- [x] Use confirmation dialogs for deleting filters and OR rules, including native list deletion.
 - [ ] Manually verify installation and behavior in desktop and mobile vaults.
 - [ ] Prepare release artifacts (`main.js`, `manifest.json`, and optional `styles.css`) and a draft GitHub release after manual verification.
 

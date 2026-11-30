@@ -2,7 +2,7 @@
 
 ## Current Milestone: v0.4.0 — Quality, Documentation & Community Release Prep
 
-**Status:** Milestones 1–3 are implemented. The README and CI test workflow are updated, and local tests, lint, and build pass. Manual desktop/mobile vault verification and release preparation remain.
+**Status:** Milestones 1–3 are implemented. The README and CI test workflow are updated, and local tests, lint, and build pass. Sync settings, filter UI, and project-scoped multi-assignee selection are implemented. Manual desktop/mobile vault verification and release preparation remain.
 
 > [!IMPORTANT]
 > OpenProject is the source of truth. This project does not implement two-way synchronization, push endpoints, or plans to add them.
@@ -13,7 +13,8 @@
 - Obsidian plugin metadata and lifecycle scaffolding.
 - OpenProject API v3 client using `requestUrl` and Basic authentication (`apikey:<token>`).
 - API token selected through Obsidian `SecretComponent` / `SecretStorage`.
-- Metadata refresh and filter groups containing project, type, status, category, and custom-query alternatives.
+- Metadata refresh and filter groups containing project, type, status, category, date-phase, multi-assignee (including **Me**), and custom-query criteria.
+- Assignee choices are fetched per project using OpenProject's `available_assignees` route; named users can be selected when exactly one project is selected. If access is denied, **Me** remains available and a warning is shown.
 
 ### Milestone 2 — Mapping
 - Global mappings from OpenProject attributes to note frontmatter.
@@ -27,6 +28,8 @@
 - Work-package descriptions use Markdown when available and HTML-to-Markdown conversion as a fallback.
 - Manual, startup, and periodic sync entry points include overlap protection and status feedback.
 - Category-filtered requests use project/workspace context required by the OpenProject API.
+- Periodic sync and sync on startup are opt-in and disabled by default; manual sync remains available. There is no separate pull-enable setting.
+- Filter and OR-rule deletion, whether initiated by a bottom-of-page button or native list keyboard deletion, uses the same confirmation flow.
 
 ## Settled Architecture
 
@@ -57,8 +60,9 @@
 - Notes are matched by the configured anchor property, not by their filename.
 - Filenames default to `{{id}} - {{subject}}`; invalid path characters are sanitized and unrelated notes are not overwritten.
 - A sync prunes anchored notes in the group folder only when their IDs are absent from the complete union result. If any alternative fails, the group is left untouched for that run.
-- Pull can be disabled. Periodic sync is disabled by setting its interval to `0`; startup sync is optional.
-- Network calls occur for explicit connection/refresh actions or enabled manual, startup, and scheduled syncs. No vault contents are uploaded.
+- Pull sync is the plugin's core behavior and has no separate enable/disable switch. Periodic sync and sync on startup have explicit toggles and both default to disabled; the periodic interval is shown only when periodic sync is enabled.
+- Settings normalization supplies defaults for missing fields but does not migrate legacy filter or assignee settings. Existing saved values are retained where the current schema matches.
+- Network calls occur for explicit connection/refresh actions or manual sync, and for startup/scheduled sync only when explicitly enabled. No vault contents are uploaded.
 
 ## Milestone 4 — Quality & Release Readiness
 
@@ -75,6 +79,12 @@
    - Verify `manifest.json`, `versions.json`, release workflow, and community-plugin requirements.
    - Manually test on desktop and mobile Obsidian vaults.
    - After manual verification, bump the version and prepare release assets (`main.js`, `manifest.json`, and optional `styles.css`) for a draft GitHub release.
+
+4. **In-app verification**
+   - Verify project-scoped assignees load from `available_assignees` for a project where the authenticated account has permission; confirm **Me** remains selectable when that endpoint returns 403.
+   - Verify selecting a different project removes named assignees that are not available in the new project.
+   - Confirm periodic sync and startup sync are off on a fresh install and manual sync still works.
+   - Confirm both native list deletion and bottom-of-page deletion buttons show the same confirmation dialog.
 
 ### Release boundary
 
