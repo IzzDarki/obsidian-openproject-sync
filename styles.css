@@ -1,8 +1,121 @@
-/*
+.openproject-filter-card {
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-m);
+	padding: var(--size-4-3);
+	margin-bottom: var(--size-4-4);
+}
 
-This CSS file will be included with your plugin, and
-available in the app when your plugin is enabled.
+.openproject-filter-card .setting-item:first-child {
+	border-top: none;
+	padding-top: 0;
+}
 
-If your plugin does not need CSS, delete this file.
+.openproject-filter-warning {
+	color: var(--text-error);
+	font-size: var(--font-ui-small);
+	margin-bottom: var(--size-4-2);
+}
 
-*/
+.openproject-pill-list {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--size-4-2);
+	margin: 0 0 var(--size-4-3) var(--size-4-2);
+}
+
+.openproject-pill {
+	display: inline-flex;
+	align-items: center;
+	background-color: var(--background-secondary);
+	border: 1px solid var(--interactive-accent);
+	color: var(--text-normal);
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-medium);
+	border-radius: 999px;
+	padding: 4px 10px;
+	gap: 6px;
+	max-width: 100%;
+	word-break: break-word;
+}
+
+.openproject-pill-remove {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 20px;
+	min-height: 20px;
+	border-radius: 50%;
+	cursor: pointer;
+	font-weight: var(--font-bold);
+	color: var(--text-accent);
+}
+
+.openproject-pill-remove:hover {
+	background-color: var(--interactive-accent);
+	color: var(--text-on-accent, var(--text-normal));
+}
+
+/* Mapping row layout: wraps on narrow/mobile screens while staying inline on desktop */
+.openproject-mapping-row.setting-item {
+	padding: var(--size-4-2) 0;
+	border-top: 1px solid var(--background-modifier-border-focus);
+}
+
+.openproject-mapping-row .setting-item-control {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--size-4-2);
+	align-items: center;
+	justify-content: flex-end;
+	width: 100%;
+}
+
+.openproject-mapping-row .setting-item-control > select,
+.openproject-mapping-row .setting-item-control > input[type="text"] {
+	flex: 1 1 130px;
+	min-width: 110px;
+	max-width: 100%;
+}
+
+.openproject-filter-card input[type="text"],
+.openproject-filter-card textarea {
+	max-width: 100%;
+}
+
+@media (max-width: 600px) {
+	.openproject-filter-card {
+		padding: var(--size-4-2);
+	}
+
+	.openproject-mapping-row .setting-item-control {
+		justify-content: stretch;
+	}
+
+	.openproject-mapping-row .setting-item-control > select,
+	.openproject-mapping-row .setting-item-control > input[type="text"] {
+		flex: 1 1 100%;
+		width: 100%;
+	}
+}
+
+/* Ensure textareas and inputs don't overflow on small mobile viewports */
+.openproject-filter-card input[type="text"],
+.openproject-filter-card textarea {
+	max-width: 100%;
+}
+
+@media (max-width: 600px) {
+	.openproject-filter-card {
+		padding: var(--size-4-2);
+	}
+
+	.openproject-mapping-row .setting-item-control {
+		justify-content: stretch;
+	}
+
+	.openproject-mapping-row .setting-item-control > select,
+	.openproject-mapping-row .setting-item-control > input[type="text"] {
+		flex: 1 1 100%;
+		width: 100%;
+	}
+}

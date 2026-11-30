@@ -1,114 +1,137 @@
+import { Notice, Plugin, requestUrl } from 'obsidian';
+import { OpenProjectClient } from './api/openproject-client';
+import { registerCommands } from './commands';
 import {
-	Editor,
-	MarkdownView,
-	MarkdownFileInfo,
-	Modal,
-	Notice,
-	Plugin,
-} from 'obsidian';
-import {
-	DEFAULT_SETTINGS,
-	MyPluginSettings,
-	SampleSettingTab,
+	OpenProjectSyncSettings,
+	normalizeSettings,
 } from './settings';
+import { NoteStore } from './sync/note-store';
+import { SyncEngine, SyncStatusUpdate } from './sync/sync-engine';
+import { SyncRunResult } from './types';
+import { OpenProjectSettingTab } from './ui/settings-tab';
 
-// Remember to rename these classes and interfaces!
+export default class OpenProjectSyncPlugin extends Plugin {
+	settings!: OpenProjectSyncSettings;
+	client!: OpenProjectClient;
+	syncEngine!: SyncEngine;
+	private statusBarEl!: HTMLElement;
+	private syncIntervalId: number | null = null;
+	private isUnloading = false;
 
-export default class MyPlugin extends Plugin {
-	settings!: MyPluginSettings;
-
-	async onload() {
+	async onload(): Promise<void> {
+		// Restore settings first so the client, engine, and scheduler all use normalized values.
 		await this.loadSettings();
 
-		// This creates an icon in the left ribbon.
-		this.addRibbonIcon('dice', 'Sample', (_evt: MouseEvent) => {
-			// Called when the user clicks the icon.
-			new Notice('This is a notice!');
+		this.client = new OpenProjectClient({
+			getBaseUrl: () => this.settings.baseUrl,
+			getApiToken: () =>
+				this.settings.apiKeySecretId
+					? this.app.secretStorage.getSecret(this.settings.apiKeySecretId)
+					: null,
+			allowInsecureHttp: () => this.settings.allowInsecureHttp,
+			shouldLogApiRequests: () => this.settings.logApiRequests,
+			requester: (params) => requestUrl({ ...params, throw: false }),
 		});
 
-		// This adds a status bar item to the bottom of the app. Does not work on mobile apps.
-		const statusBarItemEl = this.addStatusBarItem();
-		statusBarItemEl.setText('Status bar text');
-
-		// This adds a simple command that can be triggered anywhere
-		this.addCommand({
-			id: 'open-modal-simple',
-			name: 'Open modal (simple)',
-			callback: () => {
-				new SampleModal(this.app).open();
-			},
-		});
-		// This adds an editor command that can perform some operation on the current editor instance
-		this.addCommand({
-			id: 'replace-selected',
-			name: 'Replace selected content',
-			editorCallback: (
-				editor: Editor,
-				_ctx: MarkdownView | MarkdownFileInfo,
-			) => {
-				editor.replaceSelection('Sample editor command');
-			},
-		});
-		// This adds a complex command that can check whether the current state of the app allows execution of the command
-		this.addCommand({
-			id: 'open-modal-complex',
-			name: 'Open modal (complex)',
-			checkCallback: (checking: boolean) => {
-				// Conditions to check
-				const markdownView =
-					this.app.workspace.getActiveViewOfType(MarkdownView);
-				if (markdownView) {
-					// If checking is true, we're simply "checking" if the command can be run.
-					// If checking is false, then we want to actually perform the operation.
-					if (!checking) {
-						new SampleModal(this.app).open();
-					}
-
-					// This command will only show up in Command Palette when the check function returns true
-					return true;
-				}
-				return false;
-			},
-		});
-
-		// This adds a settings tab so the user can configure various aspects of the plugin
-		this.addSettingTab(new SampleSettingTab(this.app, this));
-
-		// If the plugin hooks up any global DOM events (on parts of the app that doesn't belong to this plugin)
-		// Using this function will automatically remove the event listener when this plugin is disabled.
-		this.registerDomEvent(activeDocument, 'click', (_evt: MouseEvent) => {
-			new Notice('Click');
-		});
-
-		// When registering intervals, this function will automatically clear the interval when the plugin is disabled.
-		this.registerInterval(
-			window.setInterval(() => console.log('setInterval'), 5 * 60 * 1000),
+		this.statusBarEl = this.addStatusBarItem();
+		this.statusBarEl.setText('OpenProject: Ready');
+		this.syncEngine = new SyncEngine(
+			this.client,
+			new NoteStore(this.app),
+			() => this.settings,
+			(update) => this.updateSyncStatus(update),
 		);
+		registerCommands(this);
+		this.addRibbonIcon('kanban', 'Sync OpenProject work packages now', () => {
+			void this.runManualSync();
+		});
+		this.updateAutoSyncInterval();
+		if (this.settings.syncOnStartup) {
+			this.app.workspace.onLayoutReady(() => {
+				// Defer startup network access until Obsidian has finished loading the vault.
+				if (!this.isUnloading)
+					void this.runScheduledSync();
+			});
+		}
+		this.addSettingTab(new OpenProjectSettingTab(this.app, this));
 	}
 
-	onunload() {}
-
-	async loadSettings() {
-		this.settings = Object.assign(
-			{},
-			DEFAULT_SETTINGS,
-			(await this.loadData()) as Partial<MyPluginSettings>,
-		);
+	onunload(): void {
+		this.isUnloading = true;
+		if (this.syncIntervalId !== null) {
+			window.clearInterval(this.syncIntervalId);
+		}
 	}
 
-	async saveSettings() {
+	async loadSettings(): Promise<void> {
+		const loaded = (await this.loadData()) as Partial<OpenProjectSyncSettings> | null;
+		this.settings = normalizeSettings(loaded);
+	}
+
+	async saveSettings(): Promise<void> {
 		await this.saveData(this.settings);
 	}
-}
 
-class SampleModal extends Modal {
-	onOpen() {
-		const { contentEl } = this;
-		contentEl.setText('Woah!');
+	/**
+	 * Applies the current interval immediately, including when changed in settings.
+	 * Obsidian also tracks the timer through registerInterval and clears it on unload.
+	 */
+	updateAutoSyncInterval(): void {
+		if (this.syncIntervalId !== null) {
+			window.clearInterval(this.syncIntervalId);
+			this.syncIntervalId = null;
+		}
+		const intervalMinutes = this.settings.autoSyncIntervalMinutes;
+		if (!this.settings.periodicSyncEnabled || intervalMinutes <= 0) return;
+		this.syncIntervalId = this.registerInterval(
+			window.setInterval(() => {
+				void this.runScheduledSync();
+			}, intervalMinutes * 60_000),
+		);
 	}
 
-	onClose() {
-		const { contentEl } = this;
-		contentEl.empty();
+	/**
+	 * Runs a user-requested sync and reports its outcome.
+	 * Scheduled runs use the status bar instead to avoid repeated interruption notices.
+	 */
+	async runManualSync(filterGroupId?: string): Promise<void> {
+		const result = await this.syncEngine.sync(filterGroupId);
+		if (result.status === 'already-running') {
+			new Notice('OpenProject sync is already running.');
+			return;
+		}
+		if (result.status === 'no-filters') {
+			new Notice('No enabled OpenProject filter groups are available.');
+			return;
+		}
+		new Notice(this.describeSyncResult(result));
+	}
+
+	private async runScheduledSync(): Promise<void> {
+		if (this.isUnloading) return;
+		await this.syncEngine.sync();
+	}
+
+	private updateSyncStatus(update: SyncStatusUpdate): void {
+		if (update.status === 'running') {
+			this.statusBarEl.setText('OpenProject: Syncing…');
+		} else if (update.completedAt) {
+			const label = update.status === 'success' ? 'Synced' : `Sync ${update.status}`;
+			this.statusBarEl.setText(
+				`OpenProject: ${label} ${new Date(update.completedAt).toLocaleTimeString()}`,
+			);
+		} else if (update.status !== 'already-running') {
+			this.statusBarEl.setText(`OpenProject: Sync ${update.status}`);
+		}
+		this.statusBarEl.setAttr('title', update.message);
+	}
+
+	private describeSyncResult(result: SyncRunResult): string {
+		const { created, updated, renamed, pruned } = result.counts;
+		const summary = `OpenProject sync ${result.status}: ${created} created, ${updated} updated, ${renamed} renamed, ${pruned} pruned.`;
+		const errors = result.filters
+			.filter((filter) => filter.error)
+			.map((filter) => `${filter.filterGroupName}: ${filter.error}`);
+		return errors.length ? `${summary} ${errors.join(' ')}` : summary;
 	}
 }

@@ -94,6 +94,7 @@ npm run build
 
 ## Versioning & releases
 
+- Keep `master` history focused on release milestones: do ongoing development on `develop` and promote each release to `master` as a single milestone commit, preserving the detailed development history on `develop`.
 - Bump `version` in `manifest.json` (SemVer) and update `versions.json` to map plugin version → minimum app version.
 - Create a GitHub release whose tag exactly matches `manifest.json`'s `version`. Do not use a leading `v`.
 - Attach `manifest.json`, `main.js`, and `styles.css` (if present) to the release as individual assets.
