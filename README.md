@@ -120,6 +120,10 @@ npm run build
 
 `npm run dev` watches TypeScript sources and rebuilds `main.js`. Tests use Node’s built-in test runner with an Obsidian API stub. The production build type-checks and bundles the plugin. Generated `main.js` and test output are ignored by Git.
 
+## AI Disclosure
+
+AI tools, including GitHub Copilot, have assisted with writing and revising code and documentation for this project. 
+
 ## Troubleshooting
 
 - **The connection fails:** check the instance URL, selected API token, and your OpenProject permissions. Then select **Test & refresh** again.
