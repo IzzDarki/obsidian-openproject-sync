@@ -16,6 +16,7 @@ import {
 	DEFAULT_MAPPINGS,
 	getCategoriesForProjects,
 	getTypesForProjects,
+	NOTETASKS_MAPPINGS,
 	validateFilterFolders,
 } from '../settings';
 import {
@@ -310,11 +311,9 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 				}),
 			)
 			.addButton((btn) =>
-				btn.setButtonText('Reset to Defaults').onClick(async () => {
-					this.plugin.settings.mappings = [...DEFAULT_MAPPINGS];
-					await this.plugin.saveSettings();
-					this.update();
-				}),
+				btn.setButtonText('Reset / Apply Preset').onClick(() =>
+					this.openMappingPresetModal(),
+				),
 			);
 
 		for (const rule of this.plugin.settings.mappings) {
@@ -336,6 +335,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 			'project',
 			'category',
 			'assignee',
+			'responsible',
 			'startDate',
 			'dueDate',
 			'estimatedTime',
@@ -574,6 +574,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 									id: `filter-rule-${Date.now()}-${nextIndex}`,
 									name: `Alternative ${nextIndex}`,
 									assigneeValues: [...first.assigneeValues],
+									responsibleValues: [...(first.responsibleValues ?? [])],
 									statusIds: [...first.statusIds],
 									projectIds: [...first.projectIds],
 									typeIds: [...first.typeIds],
@@ -713,6 +714,15 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		if (assignees.length > 0) {
 			parts.push(`Assignees: ${assignees.join(', ')}`);
 		}
+		const responsiblePeople = rule.responsibleValues?.map((value) =>
+			value === 'me'
+				? 'Me'
+				: (ruleAssignees.find((person) => person.id === value)?.name ??
+					`ID ${value}`),
+		);
+		if (responsiblePeople && responsiblePeople.length > 0) {
+			parts.push(`Responsible: ${responsiblePeople.join(', ')}`);
+		}
 		if (rule.customFiltersJson.trim()) parts.push('Custom API Conditions');
 
 		return parts.length > 0 ? parts.join(' · ') : 'All Work Packages';
@@ -786,6 +796,55 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		);
 	}
 
+	private openMappingPresetModal(): void {
+		const modal = new Modal(this.app);
+		let selectedPreset = 'defaults';
+
+		modal.setTitle('Reset / Apply Preset');
+		modal.contentEl.createEl('p', {
+			text: 'Replace all current mapping rules with the selected preset?',
+		});
+
+		new Setting(modal.contentEl)
+			.setName('Preset')
+			.addDropdown((dropdown) =>
+				dropdown
+					.addOption('defaults', 'Defaults')
+					.addOption('notetasks', 'NoteTasks Compatible')
+					.setValue(selectedPreset)
+					.onChange((value) => {
+						selectedPreset = value;
+					}),
+			);
+
+		new Setting(modal.contentEl)
+			.addButton((button) =>
+				button.setButtonText('Cancel').onClick(() => modal.close()),
+			)
+			.addButton((button) =>
+				button
+					.setButtonText('Apply Preset')
+					.setCta()
+					.onClick(async () => {
+						const preset =
+							selectedPreset === 'notetasks'
+								? NOTETASKS_MAPPINGS
+								: DEFAULT_MAPPINGS;
+						this.plugin.settings.mappings = preset.map((mapping) => ({
+							...mapping,
+							triggerValues: mapping.triggerValues
+								? [...mapping.triggerValues]
+								: undefined,
+						}));
+						await this.plugin.saveSettings();
+						modal.close();
+						this.update();
+					}),
+			);
+
+		modal.open();
+	}
+
 	private confirmDeletion(
 		title: string,
 		message: string,
@@ -852,6 +911,9 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 				filter.assigneeValues = filter.assigneeValues.filter(
 					(value) => value === 'me' || validAssigneeIds.has(value),
 				);
+				filter.responsibleValues = (filter.responsibleValues ?? []).filter(
+					(value) => value === 'me' || validAssigneeIds.has(value),
+				);
 				void this.plugin.saveSettings().then(() => {
 					refreshPage();
 				});
@@ -890,6 +952,16 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 			'Assignees',
 			assigneeOptions,
 			filter.assigneeValues,
+			undefined,
+			assigneeDescription,
+			refreshPage,
+		);
+
+		this.renderMultiSelect(
+			cardEl,
+			'Responsible',
+			assigneeOptions,
+			filter.responsibleValues ?? [],
 			undefined,
 			assigneeDescription,
 			refreshPage,

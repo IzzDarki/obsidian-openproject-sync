@@ -67,6 +67,7 @@ void describe('mapper and presets', () => {
 			project: { href: '/api/v3/projects/10', title: 'Core App' },
 			category: { href: '/api/v3/categories/5', title: 'Auth' },
 			assignee: { href: '/api/v3/users/9', title: 'Alice' },
+			responsible: { href: '/api/v3/users/10', title: 'Bob' },
 		},
 	};
 
@@ -81,6 +82,8 @@ void describe('mapper and presets', () => {
 	void it('extracts op attributes including derived URL', () => {
 		assert.equal(extractOpAttribute(sampleWp, 'id'), 42);
 		assert.equal(extractOpAttribute(sampleWp, 'status'), 'Closed');
+		assert.equal(extractOpAttribute(sampleWp, 'assignee'), 'Alice');
+		assert.equal(extractOpAttribute(sampleWp, 'responsible'), 'Bob');
 		assert.equal(
 			extractOpAttribute(sampleWp, 'url', 'https://op.example.com/'),
 			'https://op.example.com/work_packages/42',

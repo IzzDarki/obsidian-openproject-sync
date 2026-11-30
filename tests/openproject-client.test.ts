@@ -74,6 +74,34 @@ void describe('buildWorkPackageFilterSets', () => {
 		]);
 	});
 
+	void it('builds responsible filters with the same project scoping and Me behavior', () => {
+		const filter = createDefaultFilterRule(2);
+		filter.responsibleValues = [17, 29];
+		filter.statusScope = 'all';
+
+		const invalidResult = buildWorkPackageFilterSets(filter);
+		assert.ok(invalidResult.isFailure());
+		assert.ok(invalidResult.value instanceof OpenProjectApiError);
+		assert.match(invalidResult.value.message, /specific responsible people/);
+
+		filter.projectIds = [10];
+		const result = buildWorkPackageFilterSets(filter);
+		assert.deepEqual(result.getOrThrow(), [
+			[
+				{
+					responsible: { operator: '=', values: ['17', '29'] },
+				},
+				{ project: { operator: '=', values: ['10'] } },
+			],
+		]);
+
+		filter.responsibleValues = ['me'];
+		filter.projectIds = [];
+		assert.deepEqual(buildWorkPackageFilterSets(filter).getOrThrow(), [
+			[{ responsible: { operator: '=', values: ['me'] } }],
+		]);
+	});
+
 	void it('supports custom status IDs and custom JSON filters', () => {
 		const filter = createDefaultFilterRule(1);
 		filter.assigneeValues = [];

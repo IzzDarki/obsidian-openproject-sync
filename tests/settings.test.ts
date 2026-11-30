@@ -10,6 +10,7 @@ import {
 	normalizeSettings,
 	normalizeFolderPath,
 	validateFilterFolders,
+	NOTETASKS_MAPPINGS,
 } from '../src/settings';
 
 void describe('normalizeFolderPath', () => {
@@ -37,6 +38,10 @@ void describe('normalizeSettings', () => {
 			settings.filterGroups[0]?.alternatives[0]?.assigneeValues,
 			['me'],
 		);
+		assert.deepEqual(
+			settings.filterGroups[0]?.alternatives[0]?.responsibleValues,
+			[],
+		);
 		assert.ok(Array.isArray(settings.filterGroups));
 		assert.ok(Array.isArray(settings.mappings));
 	});
@@ -47,6 +52,7 @@ void describe('normalizeSettings', () => {
 		assert.ok(alternative);
 		Reflect.deleteProperty(alternative, 'dateScopes');
 		Reflect.deleteProperty(alternative, 'assigneeValues');
+		Reflect.deleteProperty(alternative, 'responsibleValues');
 		Reflect.set(alternative, 'assignedToMe', true);
 
 		const settings = normalizeSettings({ filterGroups: [group] });
@@ -54,6 +60,10 @@ void describe('normalizeSettings', () => {
 		assert.deepEqual(settings.filterGroups[0]?.alternatives[0]?.dateScopes, []);
 		assert.deepEqual(
 			settings.filterGroups[0]?.alternatives[0]?.assigneeValues,
+			[],
+		);
+		assert.deepEqual(
+			settings.filterGroups[0]?.alternatives[0]?.responsibleValues,
 			[],
 		);
 	});
@@ -159,6 +169,37 @@ void describe('project-scoped options', () => {
 		assert.ok(keys.includes('startDate'));
 		assert.ok(keys.includes('dueDate'));
 		assert.ok(keys.includes('project'));
+		assert.ok(keys.includes('assignee'));
+		assert.ok(keys.includes('responsible'));
 		assert.ok(keys.includes('url'));
+	});
+
+	void it('provides general and NoteTasks-compatible mapping presets', () => {
+		const defaults = new Map(
+			DEFAULT_MAPPINGS.map((mapping) => [mapping.id, mapping.frontmatterKey]),
+		);
+		const noteTasks = new Map(
+			NOTETASKS_MAPPINGS.map((mapping) => [mapping.id, mapping.frontmatterKey]),
+		);
+
+		assert.equal(defaults.get('rule-startDate'), 'Start');
+		assert.equal(defaults.get('rule-dueDate'), 'Due');
+		assert.equal(defaults.get('rule-done'), 'Closed');
+		assert.equal(defaults.get('rule-cancelled'), 'Rejected');
+		assert.equal(noteTasks.get('rule-startDate'), 'Planned');
+		assert.equal(noteTasks.get('rule-dueDate'), 'Due');
+		assert.equal(noteTasks.get('rule-done'), 'Done');
+		assert.equal(noteTasks.get('rule-cancelled'), 'Cancelled');
+
+		const defaultMappingsById = new Map(
+			DEFAULT_MAPPINGS.map((mapping) => [mapping.id, mapping]),
+		);
+		const noteTasksMappingsById = new Map(
+			NOTETASKS_MAPPINGS.map((mapping) => [mapping.id, mapping]),
+		);
+		assert.equal(defaultMappingsById.get('rule-startDate')?.transform, 'date');
+		assert.equal(defaultMappingsById.get('rule-dueDate')?.transform, 'date');
+		assert.equal(noteTasksMappingsById.get('rule-startDate')?.transform, 'date');
+		assert.equal(noteTasksMappingsById.get('rule-dueDate')?.transform, 'datetime');
 	});
 });

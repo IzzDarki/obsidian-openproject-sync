@@ -112,6 +112,7 @@ export interface OpenProjectWorkPackage {
 		priority?: OpenProjectHalLink;
 		category?: OpenProjectHalLink | null;
 		assignee?: OpenProjectHalLink | null;
+		responsible?: OpenProjectHalLink | null;
 		author?: OpenProjectHalLink;
 		version?: OpenProjectHalLink | null;
 		parent?: OpenProjectHalLink | null;
@@ -171,6 +172,7 @@ export interface SyncFilterRule {
 	id: string;
 	name: string;
 	assigneeValues: Array<number | 'me'>;
+	responsibleValues: Array<number | 'me'>;
 	statusScope: FilterStatusScope;
 	dateScopes: FilterDateScope[];
 	statusIds: number[];
@@ -209,6 +211,7 @@ export type OpenProjectAttributeKey =
 	| 'category'
 	| 'project'
 	| 'assignee'
+	| 'responsible'
 	| 'author'
 	| 'version'
 	| 'startDate'

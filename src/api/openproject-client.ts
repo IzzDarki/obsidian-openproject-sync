@@ -127,6 +127,26 @@ export function buildWorkPackageFilterSets(
 		});
 	}
 
+	if (
+		filter.responsibleValues.some((value) => value !== 'me') &&
+		filter.projectIds.length !== 1
+	) {
+		return failure(
+			new OpenProjectApiError(
+				`Filter "${filter.name}" uses specific responsible people but does not select exactly one project. Select one project or clear the responsible person filter.`,
+			),
+		);
+	}
+
+	if (filter.responsibleValues.length > 0) {
+		entries.push({
+			responsible: {
+				operator: '=',
+				values: filter.responsibleValues.map((value) => String(value)),
+			},
+		});
+	}
+
 	if (filter.statusScope === 'open') {
 		entries.push({
 			status: { operator: 'o', values: [] },

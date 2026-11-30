@@ -48,6 +48,8 @@ export function extractOpAttribute(
 			return wp._links.category?.title ?? null;
 		case 'assignee':
 			return wp._links.assignee?.title ?? null;
+		case 'responsible':
+			return wp._links.responsible?.title ?? null;
 		case 'author':
 			return wp._links.author?.title ?? null;
 		case 'version':

@@ -41,6 +41,7 @@ export function createDefaultFilterRule(index = 1): SyncFilterRule {
 		id: `filter-rule-${Date.now()}-${index}`,
 		name: index === 1 ? 'Assigned to me' : `Alternative ${index}`,
 		assigneeValues: index === 1 ? ['me'] : [],
+		responsibleValues: [],
 		statusScope: 'open',
 		dateScopes: [],
 		statusIds: [],
@@ -116,9 +117,16 @@ export const DEFAULT_MAPPINGS: AttributeMappingRule[] = [
 		transform: 'passthrough',
 	},
 	{
+		id: 'rule-responsible',
+		opAttribute: 'responsible',
+		frontmatterKey: 'Responsible',
+		direction: 'pull_only',
+		transform: 'passthrough',
+	},
+	{
 		id: 'rule-startDate',
 		opAttribute: 'startDate',
-		frontmatterKey: 'Planned',
+		frontmatterKey: 'Start',
 		direction: 'pull_only',
 		transform: 'date',
 	},
@@ -127,7 +135,7 @@ export const DEFAULT_MAPPINGS: AttributeMappingRule[] = [
 		opAttribute: 'dueDate',
 		frontmatterKey: 'Due',
 		direction: 'pull_only',
-		transform: 'datetime',
+		transform: 'date',
 	},
 	{
 		id: 'rule-url',
@@ -139,7 +147,7 @@ export const DEFAULT_MAPPINGS: AttributeMappingRule[] = [
 	{
 		id: 'rule-done',
 		opAttribute: 'status',
-		frontmatterKey: 'Done',
+		frontmatterKey: 'Closed',
 		direction: 'pull_only',
 		transform: 'transition_datetime',
 		triggerValues: ['Closed'],
@@ -147,12 +155,35 @@ export const DEFAULT_MAPPINGS: AttributeMappingRule[] = [
 	{
 		id: 'rule-cancelled',
 		opAttribute: 'status',
-		frontmatterKey: 'Cancelled',
+		frontmatterKey: 'Rejected',
 		direction: 'pull_only',
 		transform: 'transition_datetime',
 		triggerValues: ['Rejected'],
 	},
 ];
+
+export const NOTETASKS_MAPPINGS: AttributeMappingRule[] = [
+	...DEFAULT_MAPPINGS.map((mapping) => ({
+		...mapping,
+		triggerValues: mapping.triggerValues
+			? [...mapping.triggerValues]
+			: undefined,
+	})),
+].map((mapping) => {
+	if (mapping.opAttribute === 'startDate') {
+		return { ...mapping, frontmatterKey: 'Planned' };
+	}
+	if (mapping.opAttribute === 'dueDate') {
+		return { ...mapping, frontmatterKey: 'Due', transform: 'datetime' };
+	}
+	if (mapping.opAttribute === 'status' && mapping.id === 'rule-done') {
+		return { ...mapping, frontmatterKey: 'Done' };
+	}
+	if (mapping.opAttribute === 'status' && mapping.id === 'rule-cancelled') {
+		return { ...mapping, frontmatterKey: 'Cancelled' };
+	}
+	return mapping;
+});
 
 export const DEFAULT_SETTINGS: OpenProjectSyncSettings = {
 	baseUrl: '',
@@ -174,6 +205,7 @@ export const DEFAULT_SETTINGS: OpenProjectSyncSettings = {
 					id: 'default-assigned-alternative',
 					name: 'Assigned to me',
 					assigneeValues: ['me'],
+					responsibleValues: [],
 					statusScope: 'open',
 					dateScopes: [],
 					statusIds: [],
@@ -212,6 +244,9 @@ export function normalizeSettings(
 					assigneeValues: Array.isArray(alternative.assigneeValues)
 						? [...alternative.assigneeValues]
 						: [],
+					responsibleValues: Array.isArray(alternative.responsibleValues)
+						? [...alternative.responsibleValues]
+						: [],
 					dateScopes: Array.isArray(alternative.dateScopes)
 						? [...alternative.dateScopes]
 						: [],
@@ -222,6 +257,7 @@ export function normalizeSettings(
 				alternatives: group.alternatives.map((alternative) => ({
 					...alternative,
 					assigneeValues: [...alternative.assigneeValues],
+					responsibleValues: [...alternative.responsibleValues],
 					statusIds: [...alternative.statusIds],
 					projectIds: [...alternative.projectIds],
 					typeIds: [...alternative.typeIds],
