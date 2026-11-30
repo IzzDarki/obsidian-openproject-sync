@@ -38,6 +38,7 @@ OpenProject Sync brings selected OpenProject work packages into Obsidian as note
 
 These ideas are under consideration:
 
+- **Mapping to tags** Map categories, types, statuses, people, … to tags that are inserted at the start of the note's contents.
 - **Work-Package Relationships:** Represent parent, child, and other work-package relations as Obsidian wikilinks.
 - **Custom Fields:** Discover OpenProject custom work-package fields and make them available for mapping.
 - **Comments and Activity:** Optionally include read-only comments or activity in notes.
