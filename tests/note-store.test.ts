@@ -325,4 +325,34 @@ void describe('NoteStore', () => {
 		);
 		assert.deepEqual(fake.trashed, []);
 	});
+
+	void it('keeps its existing numbered collision suffix on subsequent syncs', async () => {
+		const fake = createFakeApp();
+		const settings = makeSettings();
+		settings.filenameTemplate = '{{subject}}';
+		for (const path of [
+			'OpenProject/Assigned/Collision.md',
+			'OpenProject/Assigned/Collision (42).md',
+		]) {
+			const file = Object.assign(new TFile(path), { content: 'User content' });
+			fake.files.set(path, file);
+			fake.frontmatter.set(file, {});
+		}
+
+		const store = new NoteStore(fake.app);
+		const group = makeFilterGroup();
+		await store.reconcile(group, [makeWorkPackage(42, 'Collision')], settings);
+		const expectedPath = 'OpenProject/Assigned/Collision (42) 2.md';
+		assert.ok(fake.files.has(expectedPath));
+
+		const counts = await store.reconcile(
+			group,
+			[makeWorkPackage(42, 'Collision')],
+			settings,
+		);
+
+		assert.deepEqual(counts, { created: 0, updated: 0, renamed: 0, pruned: 0 });
+		assert.ok(fake.files.has(expectedPath));
+		assert.ok(!fake.files.has('OpenProject/Assigned/Collision (42) 3.md'));
+	});
 });

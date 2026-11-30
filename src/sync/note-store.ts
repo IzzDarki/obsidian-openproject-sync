@@ -188,7 +188,8 @@ export class NoteStore {
 
 		for (let suffix = 2; ; suffix++) {
 			const candidate = `${folder}/${base} (${id}) ${suffix}.md`;
-			if (!this.app.vault.getAbstractFileByPath(candidate)) {
+			const candidateFile = this.app.vault.getAbstractFileByPath(candidate);
+			if (!candidateFile || (currentFile && candidateFile === currentFile)) {
 				return { path: candidate, collisionPaths };
 			}
 		}
