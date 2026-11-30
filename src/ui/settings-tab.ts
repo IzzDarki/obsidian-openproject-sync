@@ -82,7 +82,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 				heading: 'Sync Behavior',
 				items: [
 					{
-						name: 'Enable Periodic Sync',
+						name: 'Periodic Sync',
 						desc: 'Automatically sync at the interval below.',
 						control: {
 							type: 'toggle',

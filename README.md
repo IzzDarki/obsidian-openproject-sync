@@ -4,14 +4,15 @@ OpenProject Sync brings selected OpenProject work packages—such as tasks, bugs
 
 **Sync goes in one direction only: OpenProject → Obsidian.** OpenProject remains unchanged: editing a note in Obsidian will not update its work package.
 
-## What you can do
+## What You Can Do
 
-- Choose which work packages to bring into Obsidian using filter groups.
-- Put each group’s notes in its own vault folder.
-- Combine several filters in one group, so a work package is included if it matches **any** of them.
-- Show work-package details as Obsidian note properties, and put the description in the note body.
+- Choose which work packages to bring into Obsidian using filters.
+- Define the mapping of work-package details to Obsidian note properties as you need it.
 - Sync on demand, when Obsidian starts, or on a schedule.
-- Move a linked note to Obsidian Trash if its work package is deleted or no longer matches its group. Notes without the OpenProject ID property are left alone.
+
+## Guarantees
+- The plugin never writes to OpenProject. The sync is one-directional.
+- The plugin never overwrites or deletes notes that are not synced from OpenProject.
 
 ## Requirements
 
@@ -42,23 +43,37 @@ Reload Obsidian and enable the plugin in **Settings → Community plugins**.
 
 The token lets the plugin read information your OpenProject account can already see. Keep it private, and revoke it in OpenProject if it is exposed.
 
-## Choose what to sync
+## Choose What to Sync
 
-In **Sync filters**, create a **filter group** and choose a name and destination folder. A group can contain one or more alternative filters:
+In **Sync filters**, create a **filter** and choose which folder it should sync to.
+A filter can combine criteria into alternatives, for example:
+> “work packages assigned to me or ‘Person X’ from project ‘Y’, or overdue open work packages of type ‘X’”
 
-- Inside one alternative, every selected condition must match. For example, a work package must be in the selected project **and** have the selected status.
-- Across alternatives, matching any one is enough. For example, one alternative could select open tasks in Project A, while another selects open tasks in Project B.
-- The group collects the results of its alternatives and puts them together in the same folder. A work package that matches more than one alternative still gets just one note in that group.
+| Filter Feature | Available Options |
+|---|---|
+| Projects | Select one or more projects. |
+| Assignees | Select “Me” or named users when exactly one project is selected. |
+| Date phases | Scheduled today, scheduled in the future, overdue, or undated. |
+| Status scope | Open only, closed only, all statuses, or a custom status selection. |
+| Types | Select work-package types available in the selected projects. |
+| Categories | Select categories when exactly one project is selected. |
+| Custom JSON | Add raw OpenProject API v3 filter criteria to an alternative. |
 
-Each enabled group needs its own folder, and group folders must not overlap. This keeps it clear which group manages which notes. Alternatives within the same group intentionally share a folder. If an alternative uses a category, select exactly one project because OpenProject categories belong to a specific project.
+Criteria within each alternative are combined with AND. Separate alternatives in the same filter are combined with OR, and their results are synced into the filter's folder.
 
-Use **Sync specific filter group** to run one group and all its alternatives. **Sync all filters now** and the ribbon button run every enabled group.
+Multiple filters can be used to sync different sets of work packages into different folders.
 
-## Choose what appears in each note
+## Syncing
+
+Enable **Periodic Sync** or **Sync on Startup** in the settings.
+Alternatively, use the provided commands to sync all filters or just one filter,
+or use the ribbon button to sync all filters.
+
+## Choose What Appears in Each Note
 
 Mapping rules decide which OpenProject details appear as Obsidian note properties. The rules are global, so they apply to notes from every filter group. The work-package description appears in the note body.
 
-| OpenProject detail | Default note property | What is saved |
+| OpenProject Detail | Default Note Property | What Is Saved |
 |---|---|---|
 | Subject | `Title` | The work-package title |
 | Status | `Status` | The status name |
@@ -70,7 +85,7 @@ Mapping rules decide which OpenProject details appear as Obsidian note propertie
 
 You can copy a value as-is, translate it with a custom value map, turn a status into a true/false property, convert a duration into hours, or format dates. Once written, a status-change timestamp is kept even if the work package later moves to another status.
 
-## What happens during a sync
+## What Happens During a Sync
 
 - The plugin reads from OpenProject and updates notes in your vault. It never sends note edits back.
 - It identifies a note by its OpenProject ID property, not by its filename. This lets you rename a note without breaking the link.
