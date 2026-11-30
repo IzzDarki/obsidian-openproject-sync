@@ -255,7 +255,6 @@ export type SyncRunStatus =
 	| 'success'
 	| 'partial'
 	| 'error'
-	| 'disabled'
 	| 'no-filters'
 	| 'already-running';
 

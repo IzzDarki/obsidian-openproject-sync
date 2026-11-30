@@ -50,15 +50,6 @@ export class SyncEngine {
 		}
 
 		const settings = this.getSettings();
-		if (!settings.pullEnabled) {
-			const result = this.result('disabled', startedAt, [], emptyCounts());
-			this.onStatusChange({
-				status: result.status,
-				completedAt: result.completedAt,
-				message: 'Pull sync is disabled.',
-			});
-			return result;
-		}
 
 		const filterGroups = filterGroupId
 			? settings.filterGroups.filter((group) => group.id === filterGroupId && group.enabled)

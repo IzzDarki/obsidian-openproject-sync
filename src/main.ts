@@ -79,7 +79,7 @@ export default class OpenProjectSyncPlugin extends Plugin {
 			this.syncIntervalId = null;
 		}
 		const intervalMinutes = this.settings.autoSyncIntervalMinutes;
-		if (intervalMinutes <= 0) return;
+		if (!this.settings.periodicSyncEnabled || intervalMinutes <= 0) return;
 		this.syncIntervalId = this.registerInterval(
 			window.setInterval(() => {
 				void this.runScheduledSync();
@@ -95,10 +95,6 @@ export default class OpenProjectSyncPlugin extends Plugin {
 		const result = await this.syncEngine.sync(filterGroupId);
 		if (result.status === 'already-running') {
 			new Notice('OpenProject sync is already running.');
-			return;
-		}
-		if (result.status === 'disabled') {
-			new Notice('OpenProject pull sync is disabled in settings.');
 			return;
 		}
 		if (result.status === 'no-filters') {

@@ -168,27 +168,6 @@ void describe('SyncEngine', () => {
 		assert.equal(firstResult.status, 'success');
 	});
 
-	void it('does not call the API when pull sync is disabled', async () => {
-		const settings = makeSettings([makeGroup('one', 'OpenProject/One')]);
-		settings.pullEnabled = false;
-		let fetchCount = 0;
-		const engine = new SyncEngine(
-			{
-				fetchWorkPackages: async () => {
-					fetchCount++;
-					return success<OpenProjectWorkPackage[], OpenProjectApiError>([]);
-				},
-			},
-			{ reconcile: async () => oneCreated },
-			() => settings,
-		);
-
-		const result = await engine.sync();
-
-		assert.equal(result.status, 'disabled');
-		assert.equal(fetchCount, 0);
-	});
-
 	void it('skips groups with overlapping target folders', async () => {
 		const settings = makeSettings([
 			makeGroup('parent', 'OpenProject'),

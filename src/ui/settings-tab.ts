@@ -1,5 +1,6 @@
 import {
 	App,
+	Modal,
 	Notice,
 	PluginSettingTab,
 	SecretComponent,
@@ -29,7 +30,7 @@ import {
 
 type SettingControlKey =
 	| 'baseUrl'
-	| 'pullEnabled'
+	| 'periodicSyncEnabled'
 	| 'autoSyncIntervalMinutes'
 	| 'syncOnStartup'
 	| 'filenameTemplate'
@@ -81,22 +82,23 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 				heading: 'Sync Behavior',
 				items: [
 					{
-						name: 'Sync From OpenProject to Vault',
-						desc: 'Pull matching work packages into their filter-group folders.',
+						name: 'Enable Periodic Sync',
+						desc: 'Automatically sync at the interval below.',
 						control: {
 							type: 'toggle',
-							key: 'pullEnabled',
-							defaultValue: true,
+							key: 'periodicSyncEnabled',
+							defaultValue: false,
 						},
 					},
 					{
 						name: 'Periodic Sync Interval (Minutes)',
-						desc: 'Set to 0 to disable automatic background syncing.',
+						desc: 'How often to sync automatically.',
+						visible: () => this.plugin.settings.periodicSyncEnabled,
 						control: {
 							type: 'number',
 							key: 'autoSyncIntervalMinutes',
 							defaultValue: 15,
-							min: 0,
+							min: 1,
 							step: 1,
 						},
 					},
@@ -154,8 +156,8 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		switch (key) {
 			case 'baseUrl':
 				return this.plugin.settings.baseUrl;
-			case 'pullEnabled':
-				return this.plugin.settings.pullEnabled;
+			case 'periodicSyncEnabled':
+				return this.plugin.settings.periodicSyncEnabled;
 			case 'autoSyncIntervalMinutes':
 				return this.plugin.settings.autoSyncIntervalMinutes;
 			case 'syncOnStartup':
@@ -175,15 +177,18 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 				if (typeof value !== 'string') throw new TypeError('Instance URL must be text.');
 				this.plugin.settings.baseUrl = value.trim();
 				break;
-			case 'pullEnabled':
-				if (typeof value !== 'boolean') throw new TypeError('Pull sync must be enabled or disabled.');
-				this.plugin.settings.pullEnabled = value;
+			case 'periodicSyncEnabled':
+				if (typeof value !== 'boolean') throw new TypeError('Periodic sync must be enabled or disabled.');
+				this.plugin.settings.periodicSyncEnabled = value;
 				break;
 			case 'autoSyncIntervalMinutes':
 				if (typeof value !== 'number' || !Number.isFinite(value)) {
 					throw new TypeError('Sync interval must be a number.');
 				}
-				this.plugin.settings.autoSyncIntervalMinutes = Math.max(0, value);
+				this.plugin.settings.autoSyncIntervalMinutes = Math.max(
+					1,
+					Math.floor(value),
+				);
 				break;
 			case 'syncOnStartup':
 				if (typeof value !== 'boolean') throw new TypeError('Startup sync must be enabled or disabled.');
@@ -203,9 +208,10 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 				return;
 		}
 		await this.plugin.saveSettings();
-		if (key === 'autoSyncIntervalMinutes') {
+		if (key === 'periodicSyncEnabled' || key === 'autoSyncIntervalMinutes') {
 			this.plugin.updateAutoSyncInterval();
 		}
+		if (key === 'periodicSyncEnabled') this.update();
 	}
 
 	private formatAttributeLabel(attribute: OpenProjectAttributeKey): string {
@@ -268,6 +274,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 						}
 					}),
 			);
+
 	}
 
 	private renderDefinitionSection(
@@ -471,8 +478,10 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 				},
 			},
 			onDelete: (index) => {
-				filterGroups.splice(index, 1);
-				this.persistFilterListChanges();
+				const filterGroup = filterGroups[index];
+				if (filterGroup) {
+					this.requestFilterGroupDeletion(filterGroup.id);
+				}
 			},
 			onReorder: (oldIndex, newIndex) => {
 				const [movedFilter] = filterGroups.splice(oldIndex, 1);
@@ -575,8 +584,13 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 					},
 				},
 				onDelete: (index) => {
-					filterGroup.alternatives.splice(index, 1);
-					this.persistFilterListChanges();
+					const alternative = filterGroup.alternatives[index];
+					if (alternative) {
+						this.requestFilterRuleDeletion(
+							filterGroup.id,
+							alternative.id,
+						);
+					}
 				},
 				onReorder: (oldIndex, newIndex) => {
 					const [movedAlternative] = filterGroup.alternatives.splice(
@@ -605,15 +619,11 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 											page.display();
 											this.update();
 										},
-										() => {
-											const index = filterGroup.alternatives.findIndex(
-												(rule) => rule.id === alternative.id,
-											);
-											if (index !== -1) {
-												filterGroup.alternatives.splice(index, 1);
-												this.persistFilterListChanges();
-											}
-										},
+										() =>
+											this.requestFilterRuleDeletion(
+												filterGroup.id,
+												alternative.id,
+											),
 									),
 								() => this.update(),
 							);
@@ -624,21 +634,16 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 			},
 			{
 				name: 'Delete Filter',
-				desc: 'Remove this filter and all of its rules.',
+				desc: 'Remove this filter and all its OR rules.',
 				render: (setting) => {
 					setting.addButton((button) =>
 						button
 							.setButtonText('Delete Filter')
+							.setIcon('trash')
 							.setDestructive()
-							.onClick(() => {
-								const index = this.plugin.settings.filterGroups.findIndex(
-									(group) => group.id === filterGroup.id,
-								);
-								if (index !== -1) {
-									this.plugin.settings.filterGroups.splice(index, 1);
-									this.persistFilterListChanges();
-								}
-							}),
+							.onClick(() =>
+								this.requestFilterGroupDeletion(filterGroup.id),
+							),
 					);
 				},
 			},
@@ -708,6 +713,89 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 				this.update();
 			},
 		);
+	}
+
+	private requestFilterGroupDeletion(filterGroupId: string): void {
+		const filterGroup = this.plugin.settings.filterGroups.find(
+			(group) => group.id === filterGroupId,
+		);
+		if (!filterGroup) return;
+
+		const name = filterGroup.name.trim() || 'Untitled Filter';
+		this.confirmDeletion(
+			'Delete filter?',
+			`Delete "${name}" and all its OR rules? This cannot be undone.`,
+			'Delete Filter',
+			() => {
+				const index = this.plugin.settings.filterGroups.findIndex(
+					(group) => group.id === filterGroupId,
+				);
+				if (index !== -1) {
+					this.plugin.settings.filterGroups.splice(index, 1);
+					this.persistFilterListChanges();
+				}
+			},
+		);
+	}
+
+	private requestFilterRuleDeletion(
+		filterGroupId: string,
+		filterRuleId: string,
+	): void {
+		const filterGroup = this.plugin.settings.filterGroups.find(
+			(group) => group.id === filterGroupId,
+		);
+		if (!filterGroup) return;
+		const alternative = filterGroup.alternatives.find(
+			(rule) => rule.id === filterRuleId,
+		);
+		if (!alternative) return;
+
+		this.confirmDeletion(
+			'Delete OR rule?',
+			'Remove this alternative from the filter? This cannot be undone.',
+			'Delete OR rule',
+			() => {
+				const currentGroup = this.plugin.settings.filterGroups.find(
+					(group) => group.id === filterGroupId,
+				);
+				const index =
+					currentGroup?.alternatives.findIndex(
+						(rule) => rule.id === filterRuleId,
+					) ?? -1;
+				if (currentGroup && index !== -1) {
+					currentGroup.alternatives.splice(index, 1);
+					this.persistFilterListChanges();
+				}
+			},
+		);
+	}
+
+	private confirmDeletion(
+		title: string,
+		message: string,
+		confirmText: string,
+		onConfirm: () => void,
+	): void {
+		const modal = new Modal(this.app);
+		modal.setTitle(title);
+		modal.contentEl.createEl('p', { text: message });
+
+		new Setting(modal.contentEl)
+			.addButton((button) =>
+				button.setButtonText('Cancel').onClick(() => modal.close()),
+			)
+			.addButton((button) =>
+				button
+					.setButtonText(confirmText)
+					.setDestructive()
+					.onClick(() => {
+						modal.close();
+						onConfirm();
+					}),
+			);
+
+		modal.open();
 	}
 
 	private renderFilterCriteria(
@@ -849,11 +937,12 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(cardEl)
-			.setName('Delete Rule')
-			.setDesc('Remove this rule from the filter.')
+			.setName('Delete OR rule')
+			.setDesc('Remove this alternative from the filter.')
 			.addButton((button) =>
 				button
-					.setButtonText('Delete Rule')
+					.setButtonText('Delete OR rule')
+					.setIcon('trash')
 					.setDestructive()
 					.onClick(deleteRule),
 			);

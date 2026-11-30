@@ -11,7 +11,7 @@ import {
 export interface OpenProjectSyncSettings {
 	baseUrl: string;
 	apiKeySecretId: string;
-	pullEnabled: boolean;
+	periodicSyncEnabled: boolean;
 	pushEnabled: boolean;
 	anchorProperty: string;
 	filenameTemplate: string;
@@ -155,7 +155,7 @@ export const DEFAULT_MAPPINGS: AttributeMappingRule[] = [
 export const DEFAULT_SETTINGS: OpenProjectSyncSettings = {
 	baseUrl: '',
 	apiKeySecretId: '',
-	pullEnabled: true,
+	periodicSyncEnabled: false,
 	pushEnabled: false,
 	anchorProperty: 'openproject_id',
 	filenameTemplate: '{{id}} - {{subject}}',
@@ -229,10 +229,14 @@ export function normalizeSettings(
 	settings.anchorProperty = settings.anchorProperty.trim() || 'openproject_id';
 	settings.filenameTemplate =
 		settings.filenameTemplate.trim() || DEFAULT_SETTINGS.filenameTemplate;
+	settings.periodicSyncEnabled =
+		typeof currentSettings.periodicSyncEnabled === 'boolean'
+			? currentSettings.periodicSyncEnabled
+			: DEFAULT_SETTINGS.periodicSyncEnabled;
 	settings.autoSyncIntervalMinutes = Number.isFinite(
 		settings.autoSyncIntervalMinutes,
 	)
-		? Math.max(0, settings.autoSyncIntervalMinutes)
+		? Math.max(1, Math.floor(settings.autoSyncIntervalMinutes))
 		: DEFAULT_SETTINGS.autoSyncIntervalMinutes;
 	return settings;
 }

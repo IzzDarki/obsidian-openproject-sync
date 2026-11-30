@@ -30,7 +30,9 @@ void describe('normalizeSettings', () => {
 		assert.equal(settings.baseUrl, 'https://openproject.example');
 		assert.equal(settings.anchorProperty, 'openproject_id');
 		assert.equal(settings.filenameTemplate, '{{id}} - {{subject}}');
-		assert.equal(settings.autoSyncIntervalMinutes, 0);
+		assert.equal(settings.autoSyncIntervalMinutes, 1);
+		assert.equal(settings.periodicSyncEnabled, false);
+		assert.equal(settings.syncOnStartup, false);
 		assert.ok(Array.isArray(settings.filterGroups));
 		assert.ok(Array.isArray(settings.mappings));
 	});
