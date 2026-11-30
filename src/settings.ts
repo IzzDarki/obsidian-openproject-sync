@@ -17,6 +17,8 @@ export interface OpenProjectSyncSettings {
 	filenameTemplate: string;
 	autoSyncIntervalMinutes: number;
 	syncOnStartup: boolean;
+	logApiRequests: boolean;
+	allowInsecureHttp: boolean;
 	filterGroups: SyncFilterGroup[];
 	mappings: AttributeMappingRule[];
 	cachedMetadata: OpenProjectMetadataCache;
@@ -194,6 +196,8 @@ export const DEFAULT_SETTINGS: OpenProjectSyncSettings = {
 	filenameTemplate: '{{id}} - {{subject}}',
 	autoSyncIntervalMinutes: 15,
 	syncOnStartup: false,
+	logApiRequests: false,
+	allowInsecureHttp: false,
 	filterGroups: [
 		{
 			id: 'default-assigned',
@@ -280,6 +284,14 @@ export function normalizeSettings(
 	)
 		? Math.max(1, Math.floor(settings.autoSyncIntervalMinutes))
 		: DEFAULT_SETTINGS.autoSyncIntervalMinutes;
+	settings.logApiRequests =
+		typeof currentSettings.logApiRequests === 'boolean'
+			? currentSettings.logApiRequests
+			: DEFAULT_SETTINGS.logApiRequests;
+	settings.allowInsecureHttp =
+		typeof currentSettings.allowInsecureHttp === 'boolean'
+			? currentSettings.allowInsecureHttp
+			: DEFAULT_SETTINGS.allowInsecureHttp;
 	return settings;
 }
 

@@ -282,6 +282,106 @@ void describe('buildWorkPackageFilterSets', () => {
 });
 
 void describe('OpenProjectClient', () => {
+	void it('blocks HTTP requests by default before reading the API token', async () => {
+		let tokenRead = false;
+		let requestCount = 0;
+		const client = new OpenProjectClient({
+			getBaseUrl: () => 'http://op.example.com',
+			getApiToken: () => {
+				tokenRead = true;
+				return 'token';
+			},
+			requester: async () => {
+				requestCount++;
+				return { status: 200, text: '', json: { id: 7, name: 'Alex' } };
+			},
+		});
+
+		const result = await client.testConnection();
+
+		assert.ok(result.isFailure());
+		assert.ok(result.value instanceof OpenProjectApiError);
+		assert.match(result.value.message, /HTTP connections are blocked by default/);
+		assert.equal(tokenRead, false);
+		assert.equal(requestCount, 0);
+	});
+
+	void it('allows HTTP only when explicitly enabled and rejects other schemes', async () => {
+		let requestCount = 0;
+		const httpClient = new OpenProjectClient({
+			getBaseUrl: () => 'http://op.example.com',
+			getApiToken: () => 'token',
+			allowInsecureHttp: () => true,
+			requester: async () => {
+				requestCount++;
+				return { status: 200, text: '', json: { id: 7, name: 'Alex' } };
+			},
+		});
+		assert.ok((await httpClient.testConnection()).isSuccess());
+		assert.equal(requestCount, 1);
+
+		const ftpClient = new OpenProjectClient({
+			getBaseUrl: () => 'ftp://op.example.com',
+			getApiToken: () => 'token',
+			allowInsecureHttp: () => true,
+			requester: async () => {
+				requestCount++;
+				return { status: 200, text: '', json: { id: 7, name: 'Alex' } };
+			},
+		});
+		assert.ok((await ftpClient.testConnection()).isFailure());
+		assert.equal(requestCount, 1);
+	});
+
+	void it('logs every metadata API request when request logging is enabled', async () => {
+		const requestedUrls: string[] = [];
+		const logged: unknown[][] = [];
+		const originalDebug = console.debug;
+		console.debug = (...args: unknown[]) => {
+			logged.push(args);
+		};
+
+		try {
+			const client = new OpenProjectClient({
+				getBaseUrl: () => 'https://op.example.com',
+				getApiToken: () => 'sensitive-test-token',
+				shouldLogApiRequests: () => true,
+				requester: async ({ url }) => {
+					requestedUrls.push(url);
+					if (url.endsWith('/api/v3/users/me')) {
+						return {
+							status: 200,
+							text: '',
+							json: { id: 7, name: 'Alex' },
+						};
+					}
+					return {
+						status: 200,
+						text: '',
+						json: {
+							_type: 'Collection',
+							total: 0,
+							count: 0,
+							_embedded: { elements: [] },
+						},
+					};
+				},
+			});
+
+			const result = await client.fetchMetadata();
+			assert.ok(result.isSuccess());
+		} finally {
+			console.debug = originalDebug;
+		}
+
+		assert.equal(logged.length, requestedUrls.length);
+		assert.deepEqual(
+			logged.map((args) => args[1]),
+			requestedUrls.map((url) => ({ method: 'GET', url })),
+		);
+		assert.equal(JSON.stringify(logged).includes('sensitive-test-token'), false);
+	});
+
 	void it('loads project categories and types through workspace endpoints', async () => {
 		const paths: string[] = [];
 		const queryByPath = new Map<string, string>();

@@ -9,7 +9,6 @@ import {
 import {
 	extractOpAttribute,
 	transformToObsidian,
-	transformToOpenProject,
 	workPackageToFrontmatter,
 } from '../src/mapping/mapper';
 import { EMPTY_METADATA_CACHE } from '../src/settings';
@@ -114,10 +113,6 @@ void describe('mapper and presets', () => {
 		assert.equal(
 			transformToObsidian('Closed', rule, sampleWp, metadata).getOrThrow(),
 			'done',
-		);
-		assert.equal(
-			transformToOpenProject('done', rule).getOrThrow(),
-			'Closed',
 		);
 	});
 

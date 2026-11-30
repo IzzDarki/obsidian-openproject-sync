@@ -304,6 +304,8 @@ function buildDateFilterSets(
 export interface OpenProjectClientConfig {
 	getBaseUrl: () => string;
 	getApiToken: () => string | null;
+	allowInsecureHttp?: () => boolean;
+	shouldLogApiRequests?: () => boolean;
 	requester: HttpRequester;
 }
 
@@ -313,11 +315,15 @@ export interface OpenProjectClientConfig {
 export class OpenProjectClient {
 	private readonly getBaseUrl: () => string;
 	private readonly getApiToken: () => string | null;
+	private readonly allowInsecureHttp: () => boolean;
+	private readonly shouldLogApiRequests: () => boolean;
 	private readonly requester: HttpRequester;
 
 	constructor(config: OpenProjectClientConfig) {
 		this.getBaseUrl = config.getBaseUrl;
 		this.getApiToken = config.getApiToken;
+		this.allowInsecureHttp = config.allowInsecureHttp ?? (() => false);
+		this.shouldLogApiRequests = config.shouldLogApiRequests ?? (() => false);
 		this.requester = config.requester;
 	}
 
@@ -632,6 +638,30 @@ export class OpenProjectClient {
 			);
 		}
 
+		let parsedBaseUrl: URL;
+		try {
+			parsedBaseUrl = new URL(baseUrl);
+		} catch {
+			return failure(
+				new OpenProjectApiError(
+					'OpenProject instance URL must be a valid HTTPS URL.',
+				),
+			);
+		}
+
+		if (
+			parsedBaseUrl.protocol !== 'https:' &&
+			(parsedBaseUrl.protocol !== 'http:' || !this.allowInsecureHttp())
+		) {
+			return failure(
+				new OpenProjectApiError(
+					parsedBaseUrl.protocol === 'http:'
+						? 'HTTP connections are blocked by default. Enable Allow insecure HTTP in settings only if you trust this connection.'
+						: 'OpenProject instance URL must use HTTPS. Only HTTP can be enabled as an insecure exception.',
+				),
+			);
+		}
+
 		const token = this.getApiToken();
 		if (!token) {
 			return failure(
@@ -653,8 +683,12 @@ export class OpenProjectClient {
 		}
 
 		try {
+			const url = `${baseUrl}${path}`;
+			if (this.shouldLogApiRequests()) {
+				console.debug('[OpenProject Sync] API request', { method, url });
+			}
 			const response = await this.requester({
-				url: `${baseUrl}${path}`,
+				url,
 				method,
 				headers,
 				body: serializedBody,

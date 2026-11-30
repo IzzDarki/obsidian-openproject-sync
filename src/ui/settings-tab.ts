@@ -34,6 +34,7 @@ type SettingControlKey =
 	| 'periodicSyncEnabled'
 	| 'autoSyncIntervalMinutes'
 	| 'syncOnStartup'
+	| 'logApiRequests'
 	| 'filenameTemplate'
 	| 'anchorProperty';
 
@@ -64,6 +65,11 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 							defaultValue: '',
 							placeholder: 'https://community.openproject.org',
 						},
+					},
+					{
+						name: 'Allow insecure HTTP',
+						desc: 'HTTP does not encrypt your API token or work-package data.',
+						render: (setting) => this.renderInsecureHttpSetting(setting),
 					},
 					{
 						name: 'API Token',
@@ -150,6 +156,28 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 				],
 			},
 			this.getFilterListDefinition(),
+			{
+				type: 'page',
+				name: 'Advanced',
+				desc: 'Optional diagnostics and advanced settings.',
+				items: [
+					{
+						type: 'group',
+						heading: 'Diagnostics',
+						items: [
+							{
+								name: 'Log API Requests',
+								desc: 'Print each OpenProject API request method and URL to the developer console. Authorization headers and API tokens are not logged.',
+								control: {
+									type: 'toggle',
+									key: 'logApiRequests',
+									defaultValue: false,
+								},
+							},
+						],
+					},
+				],
+			},
 		];
 	}
 
@@ -163,6 +191,8 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 				return this.plugin.settings.autoSyncIntervalMinutes;
 			case 'syncOnStartup':
 				return this.plugin.settings.syncOnStartup;
+			case 'logApiRequests':
+				return this.plugin.settings.logApiRequests;
 			case 'filenameTemplate':
 				return this.plugin.settings.filenameTemplate;
 			case 'anchorProperty':
@@ -194,6 +224,10 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 			case 'syncOnStartup':
 				if (typeof value !== 'boolean') throw new TypeError('Startup sync must be enabled or disabled.');
 				this.plugin.settings.syncOnStartup = value;
+				break;
+			case 'logApiRequests':
+				if (typeof value !== 'boolean') throw new TypeError('API request logging must be enabled or disabled.');
+				this.plugin.settings.logApiRequests = value;
 				break;
 			case 'filenameTemplate':
 				if (typeof value !== 'string') throw new TypeError('Filename template must be text.');
@@ -230,6 +264,62 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 				this.plugin.settings.apiKeySecretId = value ?? '';
 				await this.plugin.saveSettings();
 			});
+	}
+
+	private renderInsecureHttpSetting(setting: Setting): void {
+		setting.setDesc(
+			'HTTP does not encrypt your API token or work-package data.',
+		);
+		setting.addToggle((component) =>
+			component
+				.setValue(this.plugin.settings.allowInsecureHttp)
+				.onChange((enabled) => {
+					if (enabled) {
+						component.setValue(false);
+						this.confirmInsecureHttpConsent();
+					} else {
+						void this.setInsecureHttpAllowed(false);
+					}
+				}),
+		);
+	}
+
+	private confirmInsecureHttpConsent(): void {
+		const modal = new Modal(this.app);
+		modal.setTitle('Allow insecure HTTP?');
+		modal.contentEl.createEl('p', {
+			text: 'HTTP does not encrypt your API token or work-package data. Anyone able to observe the connection may read them. Only continue if you understand the risk.',
+		});
+
+		new Setting(modal.contentEl)
+			.addButton((button) =>
+				button.setButtonText('Cancel').onClick(() => modal.close()),
+			)
+			.addButton((button) =>
+				button
+					.setButtonText('Allow HTTP')
+					.setCta()
+					.onClick(() => {
+						modal.close();
+						void this.setInsecureHttpAllowed(true);
+					}),
+			);
+
+		modal.open();
+	}
+
+	private async setInsecureHttpAllowed(allowed: boolean): Promise<void> {
+		const previousValue = this.plugin.settings.allowInsecureHttp;
+		this.plugin.settings.allowInsecureHttp = allowed;
+		try {
+			await this.plugin.saveSettings();
+			this.update();
+		} catch (error) {
+			this.plugin.settings.allowInsecureHttp = previousValue;
+			const message = error instanceof Error ? error.message : 'Unknown error';
+			new Notice(`Failed to update HTTP permission: ${message}`);
+			this.update();
+		}
 	}
 
 	private getMetadataDescription(): string {

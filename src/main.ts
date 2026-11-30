@@ -28,11 +28,13 @@ export default class OpenProjectSyncPlugin extends Plugin {
 				this.settings.apiKeySecretId
 					? this.app.secretStorage.getSecret(this.settings.apiKeySecretId)
 					: null,
+			allowInsecureHttp: () => this.settings.allowInsecureHttp,
+			shouldLogApiRequests: () => this.settings.logApiRequests,
 			requester: (params) => requestUrl({ ...params, throw: false }),
 		});
 
 		this.statusBarEl = this.addStatusBarItem();
-		this.statusBarEl.setText('OpenProject sync ready');
+		this.statusBarEl.setText('OpenProject: Ready');
 		this.syncEngine = new SyncEngine(
 			this.client,
 			new NoteStore(this.app),
@@ -47,7 +49,8 @@ export default class OpenProjectSyncPlugin extends Plugin {
 		if (this.settings.syncOnStartup) {
 			this.app.workspace.onLayoutReady(() => {
 				// Defer startup network access until Obsidian has finished loading the vault.
-				if (!this.isUnloading) void this.runScheduledSync();
+				if (!this.isUnloading)
+					void this.runScheduledSync();
 			});
 		}
 		this.addSettingTab(new OpenProjectSettingTab(this.app, this));
@@ -111,14 +114,14 @@ export default class OpenProjectSyncPlugin extends Plugin {
 
 	private updateSyncStatus(update: SyncStatusUpdate): void {
 		if (update.status === 'running') {
-			this.statusBarEl.setText('Syncing OpenProject…');
+			this.statusBarEl.setText('OpenProject: Syncing…');
 		} else if (update.completedAt) {
 			const label = update.status === 'success' ? 'Synced' : `Sync ${update.status}`;
 			this.statusBarEl.setText(
-				`${label} ${new Date(update.completedAt).toLocaleTimeString()}`,
+				`OpenProject: ${label} ${new Date(update.completedAt).toLocaleTimeString()}`,
 			);
 		} else if (update.status !== 'already-running') {
-			this.statusBarEl.setText(`Sync ${update.status}`);
+			this.statusBarEl.setText(`OpenProject: Sync ${update.status}`);
 		}
 		this.statusBarEl.setAttr('title', update.message);
 	}

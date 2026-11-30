@@ -34,6 +34,8 @@ void describe('normalizeSettings', () => {
 		assert.equal(settings.autoSyncIntervalMinutes, 1);
 		assert.equal(settings.periodicSyncEnabled, false);
 		assert.equal(settings.syncOnStartup, false);
+		assert.equal(settings.logApiRequests, false);
+		assert.equal(settings.allowInsecureHttp, false);
 		assert.deepEqual(
 			settings.filterGroups[0]?.alternatives[0]?.assigneeValues,
 			['me'],

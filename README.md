@@ -128,5 +128,6 @@ AI tools, including GitHub Copilot, have assisted with writing and revising code
 
 - **The connection fails:** check the instance URL, selected API token, and your OpenProject permissions. Then select **Test & refresh** again.
 - **Projects or filter choices are missing:** select **Test & refresh** to load them again, and check that your OpenProject account can view them.
+- **To inspect API calls:** open **Settings → Community plugins → OpenProject Sync → Advanced** and enable **Log API Requests**. Each request method and URL is printed to Obsidian’s developer console; credentials are not logged.
 - **A group’s folder is rejected:** choose a different folder that does not overlap another enabled group’s folder. 
 - **Notes do not seem up to date:** run a manual sync and check the status bar or notice for errors. If one alternative fails, the plugin skips updates and cleanup for that group.

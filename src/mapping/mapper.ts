@@ -6,7 +6,6 @@ import {
 } from '../types';
 import { Result, success } from '../util/result';
 import {
-	formatHoursToIsoDuration,
 	normalizeDate,
 	normalizeDateTime,
 	parseIsoDurationToHours,
@@ -16,11 +15,6 @@ function stringifyValue(val: unknown): string {
 	if (typeof val === 'string') return val;
 	if (typeof val === 'number' || typeof val === 'boolean') return String(val);
 	return JSON.stringify(val);
-}
-
-export interface MappedFrontmatterProperty {
-	key: string;
-	value: unknown;
 }
 
 /**
@@ -163,52 +157,6 @@ export function transformToObsidian(
 
 		default:
 			return success(rawValue);
-	}
-}
-
-/**
- * Reverses an Obsidian frontmatter value back toward OpenProject format.
- */
-export function transformToOpenProject(
-	frontmatterValue: unknown,
-	rule: AttributeMappingRule,
-): Result<unknown, string> {
-	if (frontmatterValue === null || frontmatterValue === undefined) {
-		return success(null);
-	}
-
-	switch (rule.transform) {
-		case 'passthrough':
-			return success(frontmatterValue);
-
-		case 'duration_hours': {
-			const num =
-				typeof frontmatterValue === 'number'
-					? frontmatterValue
-					: Number.parseFloat(stringifyValue(frontmatterValue));
-			return formatHoursToIsoDuration(num);
-		}
-
-		case 'date':
-			return normalizeDate(stringifyValue(frontmatterValue));
-
-		case 'datetime':
-			return normalizeDateTime(stringifyValue(frontmatterValue));
-
-		case 'map': {
-			const stringVal = stringifyValue(frontmatterValue);
-			if (rule.valueMap) {
-				for (const [opVal, obsVal] of Object.entries(rule.valueMap)) {
-					if (obsVal === stringVal) {
-						return success(opVal);
-					}
-				}
-			}
-			return success(stringVal);
-		}
-
-		default:
-			return success(frontmatterValue);
 	}
 }
 
