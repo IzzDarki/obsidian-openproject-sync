@@ -5,6 +5,8 @@ OpenProject Sync brings selected OpenProject work packages into your Obsidian va
 > [!WARNING]
 > **Sync goes in one direction only: OpenProject → Obsidian.** OpenProject remains unchanged: editing a note in Obsidian will not update its work package.
 
+This plugin is not officially associated with OpenProject.
+
 ## What You Can Do
 
 - Choose which work packages to bring into Obsidian using filters.
