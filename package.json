@@ -1,6 +1,6 @@
 {
 	"name": "openproject-sync",
-	"version": "0.1.1",
+	"version": "0.1.2",
 	"description": "Sync OpenProject work packages with your vault.",
 	"main": "main.js",
 	"type": "module",
