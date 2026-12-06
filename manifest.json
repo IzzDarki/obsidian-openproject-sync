@@ -1,7 +1,7 @@
 {
 	"id": "openproject-sync",
 	"name": "OpenProject Sync",
-	"version": "0.1.1",
+	"version": "0.1.2",
 	"minAppVersion": "1.13.4",
 	"description": "Sync OpenProject work packages, attributes, and Markdown descriptions with your vault.",
 	"author": "IzzDarki",
