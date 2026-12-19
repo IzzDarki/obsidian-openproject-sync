@@ -9,6 +9,10 @@ import {
 	OpenProjectMetadataCache,
 } from '../types';
 import { buildTaggingBody } from './tagging-output';
+import {
+	sanitizeDescription,
+	sanitizeFilenameSegment,
+} from '../util/sanitization';
 
 /**
  * Stores the Obsidian side of pull syncs.
@@ -180,6 +184,7 @@ export class NoteStore {
 	): Promise<{ path: string; collisionPaths: string[] }> {
 		const base = sanitizeFilename(filename) || `Work package ${id}`;
 		const preferred = `${folder}/${base}.md`;
+		assertInsideSyncFolder(folder, preferred);
 		const existing = this.app.vault.getAbstractFileByPath(preferred);
 		// Keep an existing note in place when possible; never overwrite another file.
 		if (!existing || (currentFile && existing === currentFile)) {
@@ -188,6 +193,7 @@ export class NoteStore {
 
 		const collisionPaths = [existing.path];
 		const withId = `${folder}/${base} (${id}).md`;
+		assertInsideSyncFolder(folder, withId);
 		const idCollision = this.app.vault.getAbstractFileByPath(withId);
 		if (!idCollision || (currentFile && idCollision === currentFile)) {
 			return { path: withId, collisionPaths };
@@ -196,6 +202,7 @@ export class NoteStore {
 
 		for (let suffix = 2; ; suffix++) {
 			const candidate = `${folder}/${base} (${id}) ${suffix}.md`;
+			assertInsideSyncFolder(folder, candidate);
 			const candidateFile = this.app.vault.getAbstractFileByPath(candidate);
 			if (!candidateFile || (currentFile && candidateFile === currentFile)) {
 				return { path: candidate, collisionPaths };
@@ -310,28 +317,55 @@ function descriptionToMarkdown(workPackage: OpenProjectWorkPackage): string {
 		markdown = htmlToMarkdown(description.html);
 	}
 	const normalized = markdown.replace(/\r\n/g, '\n').replace(/\n+$/, '');
-	return normalized ? `${normalized}\n` : '';
+	const sanitized = sanitizeDescription(normalized);
+	return sanitized ? `${sanitized}\n` : '';
 }
 
 /** Expands the supported filename placeholders for one work package. */
 function renderFilename(template: string, workPackage: OpenProjectWorkPackage): string {
+	const subject = sanitizeFilenameSegment(workPackage.subject);
+	if (!subject) return String(workPackage.id);
 	return template
 		.replaceAll('{{id}}', String(workPackage.id))
-		.replaceAll('{{subject}}', workPackage.subject);
+		.replaceAll('{{subject}}', subject);
 }
 
 /** Replaces path-invalid characters without interpreting subject text as a path. */
 function sanitizeFilename(filename: string): string {
-	const withoutControlCharacters = [...filename]
-		.map((character) =>
-			character.charCodeAt(0) < 32 ? '-' : character,
-		)
-		.join('');
-	return withoutControlCharacters
-		.replace(/[\\/:*?"<>|]/g, '-')
+	return sanitizeFilenameSegment(filename
 		.replace(/\s+/g, ' ')
-		.replace(/[. ]+$/g, '')
-		.trim();
+	);
+}
+
+/** Normalizes a vault-relative path and rejects any path outside the sync folder. */
+function assertInsideSyncFolder(folder: string, path: string): void {
+	if (
+		path.includes('\\') ||
+		path.includes('\0') ||
+		[...path].some((character) => {
+			const code = character.charCodeAt(0);
+			return (code > 0 && code < 32) || code === 127;
+		})
+	) {
+		throw new Error(`Refusing unsafe sync path "${path}".`);
+	}
+
+	const normalizedParts = path
+		.split('/')
+		.filter((part) => part !== '' && part !== '.');
+	if (normalizedParts.some((part) => part === '..')) {
+		throw new Error(`Refusing unsafe sync path "${path}".`);
+	}
+	const normalized = normalizedParts.join('/');
+	if (
+		normalized !== path ||
+		normalized !== `${folder}/${normalizedParts.slice(folder.split('/').length).join('/')}`
+	) {
+		throw new Error(`Refusing sync path outside "${folder}".`);
+	}
+	if (!normalized.startsWith(`${folder}/`)) {
+		throw new Error(`Refusing sync path outside "${folder}".`);
+	}
 }
 
 /** Accepts only positive safe integer IDs from cached frontmatter. */

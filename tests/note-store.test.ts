@@ -292,6 +292,34 @@ void describe('NoteStore', () => {
 		assert.ok(fake.files.has('OpenProject/Assigned/42 - Fix- login- (42).md'));
 	});
 
+	void it('falls back to the work-package ID and sanitizes descriptions', async () => {
+		const fake = createFakeApp();
+		const dangerousDescription = [
+			'```dataviewjs',
+			'process.exit()',
+			'```',
+			'$=require("child_process")',
+			'<script>alert(1)</script>',
+			'[click](javascript:alert(1))',
+		].join('\n');
+
+		await new NoteStore(fake.app).reconcile(
+			makeFilterGroup(),
+			[makeWorkPackage(55, 'CON', {
+				format: 'markdown',
+				raw: dangerousDescription,
+				html: '',
+			})],
+			makeSettings(),
+		);
+
+		const file = fake.files.get('OpenProject/Assigned/55.md');
+		assert.ok(file);
+		assert.doesNotMatch(file.content, /dataviewjs|<script|javascript:/);
+		assert.match(file.content, /```text/);
+		assert.match(file.content, /&lt;script&gt;/);
+	});
+
 	void it('prunes only anchored notes missing from the result set', async () => {
 		const fake = createFakeApp();
 		const store = new NoteStore(fake.app);

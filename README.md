@@ -6,7 +6,7 @@ OpenProject Sync brings selected OpenProject work packages into your Obsidian va
 > **Sync goes in one direction only: OpenProject → Obsidian.** OpenProject remains unchanged: editing a note in Obsidian will not update its work package and any local edits will be silently overwritten.
 
 > [!WARNING]
-> **Remote content is synced into your vault** Work-package subjects and descriptions are written into notes as Markdown, and each sync decides which synced notes move to Trash. Connect only to an HTTPS instance you trust, and keep *Allow insecure HTTP* off.
+> **Remote content is synced into your vault** Work-package subjects and descriptions are written into notes as Markdown, and each sync decides which synced notes move to Trash. The plugin implements basic sanitation of remote content, but cannot protect against a malicious actor with access to your OpenProject instance. Connect only to an HTTPS instance you trust, and keep *Allow insecure HTTP* off.
 
 This plugin is not officially associated with OpenProject.
 
