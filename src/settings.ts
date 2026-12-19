@@ -75,7 +75,6 @@ export function createDefaultTaggingRule(index = 1): TaggingRule {
 	alternative.name = `Alternative ${index}`;
 	return {
 		id: `tagging-rule-${Date.now()}-${index}`,
-		name: `Tagging rule ${index}`,
 		items: [],
 		alternatives: [alternative],
 	};
@@ -288,7 +287,7 @@ export function normalizeSettings(
 		: [...DEFAULT_SETTINGS.mappings];
 	settings.taggingRules = Array.isArray(currentSettings.taggingRules)
 		? currentSettings.taggingRules.map((rule) => ({
-				...rule,
+				id: rule.id,
 				items: Array.isArray(rule.items)
 					? rule.items
 							.filter(

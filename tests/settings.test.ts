@@ -79,7 +79,6 @@ void describe('normalizeSettings', () => {
 			taggingRules: [
 				{
 					id: 'global',
-					name: 'Global',
 					items: [
 						{ type: 'tag', value: 'team' },
 						{ type: 'link', value: 'Roadmap' },

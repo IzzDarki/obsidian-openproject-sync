@@ -202,7 +202,6 @@ export interface TaggingItem {
 /** Global tagging rule. Its alternatives are combined with OR semantics. */
 export interface TaggingRule {
 	id: string;
-	name: string;
 	items: TaggingItem[];
 	alternatives: SyncFilterRule[];
 }

@@ -27,10 +27,13 @@ import {
 	OpenProjectAttributeKey,
 	SyncFilterGroup,
 	SyncFilterRule,
-	TaggingItem,
 	TaggingRule,
 	ValueTransformType,
 } from '../types';
+import {
+	formatTaggingItems,
+	parseTaggingItems,
+} from '../util/tagging-items';
 
 type SettingControlKey =
 	| 'baseUrl'
@@ -44,6 +47,9 @@ type SettingControlKey =
 // The runtime supports page IDs, but the installed Obsidian typings omit them.
 type SettingDefinitionPageWithId =
 	SettingDefinitionPage<SettingControlKey> & { id: string };
+
+const TAGGING_INPUT_HINT =
+	'Enter tags (#tag) and wikilinks ([[Note name]]) separated by spaces. Example: #tag1 [[OpenProject Tasks]].';
 
 export class OpenProjectSettingTab extends PluginSettingTab {
 	private readonly plugin: OpenProjectSyncPlugin;
@@ -576,8 +582,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 			items: rules.map((rule): SettingDefinitionPageWithId => ({
 				type: 'page',
 				id: `tagging-${rule.id}`,
-				name: rule.name.trim() || 'Untitled Tagging Rule',
-				desc: this.summarizeTaggingItems(rule.items),
+				name: formatTaggingItems(rule.items) || 'No tags or wikilinks',
 				items: this.getTaggingRulePageItems(rule),
 			})),
 		};
@@ -588,21 +593,36 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 	): SettingDefinitionItem<SettingControlKey>[] {
 		return [
 			{
-				name: 'Rule name',
+				name: 'Tags and wikilinks',
+				desc: TAGGING_INPUT_HINT,
 				render: (setting) => {
-					setting.addText((text) =>
+					setting.setDesc(TAGGING_INPUT_HINT);
+					setting.addText((text) => {
 						text
-							.setPlaceholder('e.g. Team tasks')
-							.setValue(rule.name)
+							.setPlaceholder('#tag1 [[OpenProject Tasks]] #tag2/ahh')
+							.setValue(formatTaggingItems(rule.items))
 							.onChange(async (value) => {
-								rule.name = value;
+								const parsed = parseTaggingItems(value);
+								if (parsed.isFailure()) {
+									setting.setErrorMessage(
+										parsed.toNullableFailure() ?? 'Invalid tagging input.',
+									);
+									text.inputEl.setAttribute('aria-invalid', 'true');
+									return;
+								}
+								setting.setErrorMessage(null);
+								text.inputEl.removeAttribute('aria-invalid');
+								rule.items = parsed.getOrThrow();
 								await this.plugin.saveSettings();
+							});
+						text.inputEl.addEventListener('blur', () => {
+							if (parseTaggingItems(text.inputEl.value).isSuccess()) {
 								this.update();
-							}),
-					);
+							}
+						});
+					});
 				},
 			},
-			this.getTaggingItemsDefinition(rule),
 			this.getFilterAlternativesDefinition(
 				rule.alternatives,
 				(alternativeId) =>
@@ -610,12 +630,12 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 				'Match Any of These Rules',
 			),
 			{
-				name: 'Delete Tagging Rule',
-				desc: 'Remove this rule and its OR filter rules.',
+				name: 'Remove tagging rule',
+				desc: 'Remove this tagging rule.',
 				render: (setting) => {
 					setting.addButton((button) =>
 						button
-							.setButtonText('Delete Tagging Rule')
+							.setButtonText('Remove tagging rule')
 							.setIcon('trash')
 							.setDestructive()
 							.onClick(() => this.requestTaggingRuleDeletion(rule.id)),
@@ -625,99 +645,15 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		];
 	}
 
-	private getTaggingItemsDefinition(
-		rule: TaggingRule,
-	): SettingDefinitionItem<SettingControlKey> {
-		return {
-			type: 'list',
-			heading: 'Tags and wikilinks',
-			emptyState: 'No output items. Add a tag or wikilink.',
-			addItem: {
-				name: 'Add item',
-				action: () => {
-					rule.items.push({ type: 'tag', value: '' });
-					this.persistSettingsListChanges();
-				},
-			},
-			onDelete: (index) => {
-				rule.items.splice(index, 1);
-				this.persistSettingsListChanges();
-			},
-			onReorder: (oldIndex, newIndex) => {
-				const [item] = rule.items.splice(oldIndex, 1);
-				if (item) {
-					rule.items.splice(newIndex, 0, item);
-					this.persistSettingsListChanges();
-				}
-			},
-			items: rule.items.map((item, index): SettingDefinitionPageWithId => ({
-				type: 'page',
-				id: `tagging-item-${rule.id}-${index}`,
-				name:
-					item.type === 'tag'
-						? `#${item.value.replace(/^#+/, '') || 'empty tag'}`
-						: `[[${item.value.replace(/^\[\[|\]\]$/g, '') || 'empty link'}]]`,
-				items: [
-					{
-						name: 'Item type',
-						render: (setting) => {
-							setting.addDropdown((dropdown) =>
-								dropdown
-									.addOption('tag', 'Tag')
-									.addOption('link', 'Wikilink')
-									.setValue(item.type)
-									.onChange(async (value) => {
-										item.type = value as TaggingItem['type'];
-										await this.plugin.saveSettings();
-										this.update();
-									}),
-							);
-						},
-					},
-					{
-						name: item.type === 'tag' ? 'Tag' : 'Wikilink target',
-						desc:
-							item.type === 'tag'
-								? 'Enter a tag with or without the leading #.'
-								: 'Enter a note target, with or without [[brackets]].',
-						render: (setting) => {
-							setting.addText((text) =>
-								text
-									.setPlaceholder(item.type === 'tag' ? 'project/team' : 'Project note')
-									.setValue(item.value)
-									.onChange(async (value) => {
-										item.value = value;
-										await this.plugin.saveSettings();
-										this.update();
-									}),
-							);
-						},
-					},
-				],
-			})),
-		};
-	}
-
-	private summarizeTaggingItems(items: TaggingItem[]): string {
-		const rendered = items
-			.map((item) =>
-				item.type === 'tag'
-					? `#${item.value.replace(/^#+/, '').trim()}`
-					: `[[${item.value.replace(/^\[\[|\]\]$/g, '').trim()}]]`,
-			)
-			.filter((item) => item !== '#' && item !== '[[]]');
-		return rendered.length ? rendered.join(' · ') : 'No tags or links configured';
-	}
-
 	private requestTaggingRuleDeletion(ruleId: string): void {
 		const rule = this.plugin.settings.taggingRules.find(
 			(candidate) => candidate.id === ruleId,
 		);
 		if (!rule) return;
 		this.confirmDeletion(
-			'Delete tagging rule?',
-			`Delete "${rule.name.trim() || 'Untitled Tagging Rule'}" and its filter rules? This cannot be undone.`,
-			'Delete Rule',
+			'Remove tagging rule?',
+			'Remove this tagging rule? This cannot be undone.',
+			'Remove Rule',
 			() => {
 				const index = this.plugin.settings.taggingRules.findIndex(
 					(candidate) => candidate.id === ruleId,

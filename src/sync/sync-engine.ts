@@ -11,7 +11,10 @@ import {
 	TaggingRule,
 } from '../types';
 import { NoteStore } from './note-store';
-import { getTaggingItemText } from './tagging-output';
+import {
+	formatTaggingItems,
+	getTaggingItemText,
+} from '../util/tagging-items';
 
 export interface SyncStatusUpdate {
 	status: SyncRunStatus;
@@ -202,8 +205,11 @@ export class SyncEngine {
 		error?: string;
 	}> {
 		const matchedIdsByRule = new Map<string, Set<number>>();
-		for (const rule of taggingRules) {
+		for (let ruleIndex = 0; ruleIndex < taggingRules.length; ruleIndex++) {
+			const rule = taggingRules[ruleIndex];
+			if (!rule) continue;
 			if (!rule.items.some((item) => getTaggingItemText(item))) continue;
+			const ruleLabel = formatTaggingItems(rule.items);
 			const matchedIds = new Set<number>();
 			for (let index = 0; index < rule.alternatives.length; index++) {
 				const alternative = rule.alternatives[index];
@@ -212,7 +218,7 @@ export class SyncEngine {
 				if (result.isFailure()) {
 					return {
 						itemsByWorkPackageId: new Map(),
-						error: `Tagging rule "${rule.name}" OR option ${index + 1} failed: ${getErrorMessage(result.value)}.`,
+						error: `Tagging rule "${ruleLabel}" OR option ${index + 1} failed: ${getErrorMessage(result.value)}.`,
 					};
 				}
 				for (const workPackage of result.getOrThrow()) {

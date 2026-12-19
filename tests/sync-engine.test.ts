@@ -149,7 +149,6 @@ void describe('SyncEngine', () => {
 		settings.taggingRules = [
 			{
 				id: 'tag-a',
-				name: 'First',
 				items: [
 					{ type: 'tag', value: 'team' },
 					{ type: 'link', value: 'Roadmap' },
@@ -158,7 +157,6 @@ void describe('SyncEngine', () => {
 			},
 			{
 				id: 'tag-b',
-				name: 'Second',
 				items: [
 					{ type: 'tag', value: '#team' },
 					{ type: 'link', value: 'Decisions' },
@@ -221,7 +219,6 @@ void describe('SyncEngine', () => {
 		settings.taggingRules = [
 			{
 				id: 'tagging',
-				name: 'Tagged',
 				items: [{ type: 'tag', value: 'team' }],
 				alternatives: [makeRule('tag-failure')],
 			},
@@ -251,7 +248,7 @@ void describe('SyncEngine', () => {
 
 		assert.equal(result.status, 'error');
 		assert.equal(syncFilterFetched, false);
-		assert.match(result.filters[0]?.error ?? '', /Tagging rule "Tagged" OR option 1 failed/);
+		assert.match(result.filters[0]?.error ?? '', /Tagging rule "#team" OR option 1 failed/);
 	});
 
 	void it('returns immediately when a sync is already running', async () => {
