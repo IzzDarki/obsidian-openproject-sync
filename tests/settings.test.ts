@@ -49,6 +49,20 @@ void describe('normalizeSettings', () => {
 		assert.ok(Array.isArray(settings.mappings));
 	});
 
+	void it('drops metadata left behind by older persisted settings', () => {
+		const settings = normalizeSettings({
+			cachedMetadata: {
+				...EMPTY_METADATA_CACHE,
+				currentUserName: 'Previously cached user',
+			},
+		} as Partial<ReturnType<typeof normalizeSettings>>);
+
+		assert.equal(
+			Object.prototype.hasOwnProperty.call(settings, 'cachedMetadata'),
+			false,
+		);
+	});
+
 	void it('defaults missing selections without migrating the old assigned-to-me flag', () => {
 		const group = createDefaultFilterGroup(1);
 		const alternative = group.alternatives[0];

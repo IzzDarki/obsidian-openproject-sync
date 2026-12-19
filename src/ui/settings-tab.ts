@@ -333,7 +333,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 	}
 
 	private getMetadataDescription(): string {
-		const cache = this.plugin.settings.cachedMetadata;
+		const cache = this.plugin.metadataCache;
 		return cache.lastFetchedAt
 			? `Connected as ${cache.currentUserName ?? 'unknown'} · ${cache.projects.length} projects, ${cache.types.length} types, ${cache.statuses.length} statuses, ${cache.categories.length} categories.${cache.warnings?.length ? ' Some filter options may be incomplete.' : ''}`
 			: 'Verify credentials and load projects, assignees, types, statuses, and categories for filter selection.';
@@ -352,8 +352,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 							const result = await this.plugin.client.fetchMetadata();
 							await result.match(
 								async (metadata) => {
-									this.plugin.settings.cachedMetadata = metadata;
-									await this.plugin.saveSettings();
+									this.plugin.metadataCache = metadata;
 									const warnings = metadata.warnings?.length
 										? ` Some filter options may be incomplete: ${metadata.warnings.join(' ')}`
 										: '';
@@ -882,7 +881,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 	}
 
 	private summarizeFilterRule(rule: SyncFilterRule): string {
-		const cache = this.plugin.settings.cachedMetadata;
+		const cache = this.plugin.metadataCache;
 		const parts: string[] = [];
 		const getNames = (
 			ids: number[],
@@ -1107,7 +1106,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		refreshPage: () => void,
 		deleteRule: () => void,
 	): void {
-		const cache = this.plugin.settings.cachedMetadata;
+		const cache = this.plugin.metadataCache;
 
 		this.renderMultiSelect(
 			cardEl,
@@ -1313,7 +1312,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		if (options.length === 0) {
 			setting.setDesc(
 				description ??
-					(this.plugin.settings.cachedMetadata.lastFetchedAt
+					(this.plugin.metadataCache.lastFetchedAt
 						? 'No options available for the selected project(s).'
 						: 'Run "Test & Refresh" above to load available options from OpenProject.'),
 			);

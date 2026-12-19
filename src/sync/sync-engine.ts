@@ -2,6 +2,7 @@ import { OpenProjectClient } from '../api/openproject-client';
 import { OpenProjectSyncSettings, normalizeFolderPath, validateFilterFolders } from '../settings';
 import {
 	FilterSyncResult,
+	OpenProjectMetadataCache,
 	OpenProjectWorkPackage,
 	SyncCounts,
 	SyncFilterGroup,
@@ -33,7 +34,7 @@ export class SyncEngine {
 	private running = false;
 
 	constructor(
-		private readonly client: Pick<OpenProjectClient, 'fetchWorkPackages'>,
+		private readonly client: Pick<OpenProjectClient, 'fetchWorkPackages' | 'fetchStatuses'>,
 		private readonly noteStore: Pick<NoteStore, 'reconcile'>,
 		private readonly getSettings: () => OpenProjectSyncSettings,
 		private readonly onStatusChange: (update: SyncStatusUpdate) => void = () => {},
@@ -76,7 +77,28 @@ export class SyncEngine {
 		const filterResults: FilterSyncResult[] = [];
 		const folderErrors = findFolderErrors(settings.filterGroups);
 		try {
-			const tagging = await this.getTaggingItems(settings.taggingRules ?? []);
+			let metadata: Pick<OpenProjectMetadataCache, 'statuses'> = {
+				statuses: [],
+			};
+			let statusError: string | null = null;
+			if (
+				settings.mappings.some(
+					(mapping) =>
+						mapping.transform === 'boolean_status' &&
+						mapping.direction !== 'push_only' &&
+						mapping.frontmatterKey.trim(),
+				)
+			) {
+				const statusesResult = await this.client.fetchStatuses();
+				if (statusesResult.isFailure()) {
+					statusError = `Could not load statuses for the “Is Closed” mapping: ${getErrorMessage(statusesResult.value)}.`;
+				} else {
+					metadata = { statuses: statusesResult.getOrThrow() };
+				}
+			}
+			const tagging = statusError
+				? { itemsByWorkPackageId: new Map<number, TaggingItem[]>() }
+				: await this.getTaggingItems(settings.taggingRules ?? []);
 			for (const filterGroup of filterGroups) {
 				const folderError = folderErrors.get(filterGroup.id);
 				if (folderError) {
@@ -93,6 +115,15 @@ export class SyncEngine {
 						filterGroupId: filterGroup.id,
 						filterGroupName: filterGroup.name,
 						error: `Filter group "${filterGroup.name}" must contain at least one alternative.`,
+					});
+					continue;
+				}
+
+				if (statusError) {
+					filterResults.push({
+						filterGroupId: filterGroup.id,
+						filterGroupName: filterGroup.name,
+						error: `${statusError} No notes in this group were reconciled or pruned.`,
 					});
 					continue;
 				}
@@ -145,6 +176,7 @@ export class SyncEngine {
 						Array.from(packagesById.values()),
 						settings,
 						tagging.itemsByWorkPackageId,
+						metadata,
 					);
 					filterResults.push({
 						filterGroupId: filterGroup.id,

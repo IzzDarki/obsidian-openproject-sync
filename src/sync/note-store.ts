@@ -6,6 +6,7 @@ import {
 	SyncCounts,
 	SyncFilterGroup,
 	TaggingItem,
+	OpenProjectMetadataCache,
 } from '../types';
 import { buildTaggingBody } from './tagging-output';
 
@@ -31,7 +32,8 @@ export class NoteStore {
 	 *
 	 * @param filterGroup Group whose folder owns these notes.
 	 * @param workPackages Complete, paginated result for this filter.
-	 * @param settings Current mappings, anchor, filename template, and metadata.
+	 * @param settings Current mappings, anchor, and filename template.
+	 * @param metadata Status data used by status-aware mapping rules.
 	 * @returns Counts of created, updated, renamed, and trashed notes.
 	 * @throws If the folder is unsafe, IDs are ambiguous, or a vault operation fails.
 	 */
@@ -40,6 +42,7 @@ export class NoteStore {
 		workPackages: OpenProjectWorkPackage[],
 		settings: OpenProjectSyncSettings,
 		taggingItemsByWorkPackageId: ReadonlyMap<number, TaggingItem[]> = new Map(),
+		metadata: Pick<OpenProjectMetadataCache, 'statuses'> = { statuses: [] },
 	): Promise<SyncCounts> {
 		const folder = normalizeFolderPath(filterGroup.targetFolder);
 		if (
@@ -96,7 +99,7 @@ export class NoteStore {
 				settings.mappings,
 				settings.anchorProperty,
 				settings.baseUrl,
-				settings.cachedMetadata,
+				metadata,
 				frontmatter,
 			);
 			// A user mapping must not be able to replace the identity anchor.

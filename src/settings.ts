@@ -23,7 +23,6 @@ export interface OpenProjectSyncSettings {
 	filterGroups: SyncFilterGroup[];
 	mappings: AttributeMappingRule[];
 	taggingRules: TaggingRule[];
-	cachedMetadata: OpenProjectMetadataCache;
 }
 
 export const EMPTY_METADATA_CACHE: OpenProjectMetadataCache = {
@@ -235,24 +234,17 @@ export const DEFAULT_SETTINGS: OpenProjectSyncSettings = {
 	],
 	mappings: [...DEFAULT_MAPPINGS],
 	taggingRules: [],
-	cachedMetadata: { ...EMPTY_METADATA_CACHE },
 };
 
 /**
  * Builds a complete settings object using defaults for unset top-level values.
- *
- * The nested metadata cache is merged separately.
  */
 export function normalizeSettings(
 	loaded: Partial<OpenProjectSyncSettings> | null,
 ): OpenProjectSyncSettings {
 	const currentSettings = loaded ?? {};
 	const settings = Object.assign({}, DEFAULT_SETTINGS, currentSettings);
-	settings.cachedMetadata = Object.assign(
-		{},
-		EMPTY_METADATA_CACHE,
-		currentSettings.cachedMetadata,
-	);
+	Reflect.deleteProperty(settings, 'cachedMetadata');
 	settings.filterGroups = Array.isArray(currentSettings.filterGroups)
 		? currentSettings.filterGroups.map((group) => ({
 				...group,
