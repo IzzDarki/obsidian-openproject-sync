@@ -226,6 +226,51 @@ void describe('NoteStore', () => {
 		assert.equal(fake.files.get('OpenProject/Assigned/7 - HTML.md')?.content, 'Converted body\n');
 	});
 
+	void it('rebuilds the plain groups line and removes it when no items match', async () => {
+		const fake = createFakeApp();
+		const store = new NoteStore(fake.app);
+		const settings = makeSettings();
+		const group = makeFilterGroup();
+		const firstItems = new Map([
+			[
+				42,
+				[
+					{ type: 'tag' as const, value: 'team' },
+					{ type: 'link' as const, value: 'Roadmap' },
+				],
+			],
+		]);
+
+		await store.reconcile(group, [makeWorkPackage()], settings, firstItems);
+		const file = fake.files.get('OpenProject/Assigned/42 - Fix login.md')!;
+		assert.ok(file);
+		assert.equal(
+			file.content,
+			'\n#team [[Roadmap]]\n\nDescription **markdown**\n',
+		);
+
+		const replacement = new Map([
+			[42, [{ type: 'tag' as const, value: 'project' }]],
+		]);
+		await store.reconcile(
+			group,
+			[makeWorkPackage(42, 'Fix login', { format: 'markdown', raw: 'Updated body', html: '' })],
+			settings,
+			replacement,
+		);
+		assert.equal(
+			file.content,
+			'\n#project\n\nUpdated body\n',
+		);
+
+		await store.reconcile(
+			group,
+			[makeWorkPackage(42, 'Fix login', { format: 'markdown', raw: 'Final body', html: '' })],
+			settings,
+		);
+		assert.equal(file.content, 'Final body\n');
+	});
+
 	void it('sanitizes filenames and avoids overwriting unrelated notes', async () => {
 		const fake = createFakeApp();
 		await fake.app.vault.createFolder('OpenProject');

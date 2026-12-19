@@ -194,6 +194,19 @@ export interface SyncFilterGroup {
 	alternatives: SyncFilterRule[];
 }
 
+export interface TaggingItem {
+	type: 'tag' | 'link';
+	value: string;
+}
+
+/** Global tagging rule. Its alternatives are combined with OR semantics. */
+export interface TaggingRule {
+	id: string;
+	name: string;
+	items: TaggingItem[];
+	alternatives: SyncFilterRule[];
+}
+
 /**
  * Validation issue for filter folder configuration.
  */

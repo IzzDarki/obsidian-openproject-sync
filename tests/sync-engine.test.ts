@@ -143,6 +143,117 @@ void describe('SyncEngine', () => {
 		assert.match(result.filters[0]?.error ?? '', /No notes .* reconciled or pruned/);
 	});
 
+	void it('applies global tagging rules with OR matches and rule-order deduplication', async () => {
+		const group = makeGroup('sync', 'OpenProject/Sync');
+		const settings = makeSettings([group]);
+		settings.taggingRules = [
+			{
+				id: 'tag-a',
+				name: 'First',
+				items: [
+					{ type: 'tag', value: 'team' },
+					{ type: 'link', value: 'Roadmap' },
+				],
+				alternatives: [makeRule('tag-one'), makeRule('tag-two')],
+			},
+			{
+				id: 'tag-b',
+				name: 'Second',
+				items: [
+					{ type: 'tag', value: '#team' },
+					{ type: 'link', value: 'Decisions' },
+					{ type: 'tag', value: 'urgent' },
+				],
+				alternatives: [makeRule('tag-three')],
+			},
+		];
+		const fetched: string[] = [];
+		let received: ReadonlyMap<number, { type: 'tag' | 'link'; value: string }[]> | undefined;
+		const engine = new SyncEngine(
+			{
+				fetchWorkPackages: async (filter) => {
+					fetched.push(filter.id);
+					const packages: Record<string, number[]> = {
+						sync: [1, 2, 3],
+						'tag-one': [1, 2],
+						'tag-two': [2, 3],
+						'tag-three': [2, 3],
+					};
+					return success<OpenProjectWorkPackage[], OpenProjectApiError>(
+						(packages[filter.id] ?? []).map((id) => makePackage(id)),
+					);
+				},
+			},
+			{
+				reconcile: async (_filter, _packages, _settings, items) => {
+					received = items;
+					return oneCreated;
+				},
+			},
+			() => settings,
+		);
+
+		const result = await engine.sync();
+
+		assert.equal(result.status, 'success');
+		assert.deepEqual(fetched, ['tag-one', 'tag-two', 'tag-three', 'sync']);
+		assert.deepEqual(received?.get(1), [
+			{ type: 'tag', value: 'team' },
+			{ type: 'link', value: 'Roadmap' },
+		]);
+		assert.deepEqual(received?.get(2), [
+			{ type: 'tag', value: 'team' },
+			{ type: 'link', value: 'Roadmap' },
+			{ type: 'link', value: 'Decisions' },
+			{ type: 'tag', value: 'urgent' },
+		]);
+		assert.deepEqual(received?.get(3), [
+			{ type: 'tag', value: 'team' },
+			{ type: 'link', value: 'Roadmap' },
+			{ type: 'link', value: 'Decisions' },
+			{ type: 'tag', value: 'urgent' },
+		]);
+	});
+
+	void it('does not reconcile notes when a tagging OR alternative fails', async () => {
+		const group = makeGroup('sync', 'OpenProject/Sync');
+		const settings = makeSettings([group]);
+		settings.taggingRules = [
+			{
+				id: 'tagging',
+				name: 'Tagged',
+				items: [{ type: 'tag', value: 'team' }],
+				alternatives: [makeRule('tag-failure')],
+			},
+		];
+		let syncFilterFetched = false;
+		const engine = new SyncEngine(
+			{
+				fetchWorkPackages: async (filter) => {
+					if (filter.id === 'tag-failure') {
+						return failure<OpenProjectWorkPackage[], OpenProjectApiError>(
+							new OpenProjectApiError('API unavailable', 500),
+						);
+					}
+					syncFilterFetched = true;
+					return success<OpenProjectWorkPackage[], OpenProjectApiError>([]);
+				},
+			},
+			{
+				reconcile: async () => {
+					assert.fail('Failed tagging queries must not reconcile notes.');
+				},
+			},
+			() => settings,
+		);
+
+		const result = await engine.sync();
+
+		assert.equal(result.status, 'error');
+		assert.equal(syncFilterFetched, false);
+		assert.match(result.filters[0]?.error ?? '', /Tagging rule "Tagged" OR option 1 failed/);
+	});
+
 	void it('returns immediately when a sync is already running', async () => {
 		const settings = makeSettings([makeGroup('one', 'OpenProject/One')]);
 		let resolveFetch!: (

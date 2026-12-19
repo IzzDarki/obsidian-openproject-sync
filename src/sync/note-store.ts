@@ -5,7 +5,9 @@ import {
 	OpenProjectWorkPackage,
 	SyncCounts,
 	SyncFilterGroup,
+	TaggingItem,
 } from '../types';
+import { buildTaggingBody } from './tagging-output';
 
 /**
  * Stores the Obsidian side of pull syncs.
@@ -37,6 +39,7 @@ export class NoteStore {
 		filterGroup: SyncFilterGroup,
 		workPackages: OpenProjectWorkPackage[],
 		settings: OpenProjectSyncSettings,
+		taggingItemsByWorkPackageId: ReadonlyMap<number, TaggingItem[]> = new Map(),
 	): Promise<SyncCounts> {
 		const folder = normalizeFolderPath(filterGroup.targetFolder);
 		if (
@@ -99,6 +102,7 @@ export class NoteStore {
 			// A user mapping must not be able to replace the identity anchor.
 			mapped[settings.anchorProperty] = workPackage.id;
 			const body = descriptionToMarkdown(workPackage);
+			const taggingItems = taggingItemsByWorkPackageId.get(workPackage.id) ?? [];
 			const target = await this.getTargetPath(
 				folder,
 				renderFilename(settings.filenameTemplate, workPackage),
@@ -113,7 +117,8 @@ export class NoteStore {
 
 			let note = file;
 			if (!note) {
-				note = await this.app.vault.create(target.path, body);
+				const taggedBody = buildTaggingBody(body, taggingItems);
+				note = await this.app.vault.create(target.path, taggedBody);
 				counts.created++;
 			} else if (note.path !== target.path) {
 				await this.app.vault.rename(note, target.path);
@@ -121,7 +126,7 @@ export class NoteStore {
 			}
 
 			const bodyChanged = file
-				? await this.replaceBodyIfChanged(note, body)
+				? await this.replaceBodyIfChanged(note, body, taggingItems)
 				: false;
 			const frontmatterChanged = await this.updateFrontmatter(
 				note,
@@ -199,13 +204,23 @@ export class NoteStore {
 	 * Replaces only the Markdown body, leaving the current YAML block untouched.
 	 * Returns false without writing when the description is already up to date.
 	 */
-	private async replaceBodyIfChanged(file: TFile, expectedBody: string): Promise<boolean> {
+	private async replaceBodyIfChanged(
+		file: TFile,
+		expectedDescription: string,
+		items: TaggingItem[],
+	): Promise<boolean> {
 		const content = await this.app.vault.cachedRead(file);
 		const offset = getBodyOffset(content);
-		if (content.slice(offset) === expectedBody) return false;
+		const lineEnding = content.includes('\r\n') ? '\r\n' : '\n';
+		const taggedBody = buildTaggingBody(
+			expectedDescription,
+			items,
+			lineEnding,
+		);
+		if (content.slice(offset) === taggedBody) return false;
 		await this.app.vault.process(file, (content) => {
 			const offset = getBodyOffset(content);
-			return `${content.slice(0, offset)}${expectedBody}`;
+			return `${content.slice(0, offset)}${taggedBody}`;
 		});
 		return true;
 	}

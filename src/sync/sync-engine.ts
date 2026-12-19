@@ -7,8 +7,11 @@ import {
 	SyncFilterGroup,
 	SyncRunResult,
 	SyncRunStatus,
+	TaggingItem,
+	TaggingRule,
 } from '../types';
 import { NoteStore } from './note-store';
+import { getTaggingItemText } from './tagging-output';
 
 export interface SyncStatusUpdate {
 	status: SyncRunStatus;
@@ -70,6 +73,7 @@ export class SyncEngine {
 		const filterResults: FilterSyncResult[] = [];
 		const folderErrors = findFolderErrors(settings.filterGroups);
 		try {
+			const tagging = await this.getTaggingItems(settings.taggingRules ?? []);
 			for (const filterGroup of filterGroups) {
 				const folderError = folderErrors.get(filterGroup.id);
 				if (folderError) {
@@ -86,6 +90,15 @@ export class SyncEngine {
 						filterGroupId: filterGroup.id,
 						filterGroupName: filterGroup.name,
 						error: `Filter group "${filterGroup.name}" must contain at least one alternative.`,
+					});
+					continue;
+				}
+
+				if (tagging.error) {
+					filterResults.push({
+						filterGroupId: filterGroup.id,
+						filterGroupName: filterGroup.name,
+						error: `${tagging.error} No notes in this group were reconciled or pruned.`,
 					});
 					continue;
 				}
@@ -128,6 +141,7 @@ export class SyncEngine {
 						filterGroup,
 						Array.from(packagesById.values()),
 						settings,
+						tagging.itemsByWorkPackageId,
 					);
 					filterResults.push({
 						filterGroupId: filterGroup.id,
@@ -172,6 +186,61 @@ export class SyncEngine {
 			message: summarizeResult(result),
 		});
 		return result;
+	}
+
+	/**
+	 * Resolves global tagging rules independently of the folder filters, then
+	 * maps each matched work-package ID to the ordered, deduplicated output that
+	 * NoteStore should manage on its note. Alternatives within a rule are ORed.
+	 * A query failure is returned so sync can avoid reconciling notes with
+	 * incomplete tagging results.
+	 */
+	private async getTaggingItems(
+		taggingRules: TaggingRule[],
+	): Promise<{
+		itemsByWorkPackageId: Map<number, TaggingItem[]>;
+		error?: string;
+	}> {
+		const matchedIdsByRule = new Map<string, Set<number>>();
+		for (const rule of taggingRules) {
+			if (!rule.items.some((item) => getTaggingItemText(item))) continue;
+			const matchedIds = new Set<number>();
+			for (let index = 0; index < rule.alternatives.length; index++) {
+				const alternative = rule.alternatives[index];
+				if (!alternative) continue;
+				const result = await this.client.fetchWorkPackages(alternative);
+				if (result.isFailure()) {
+					return {
+						itemsByWorkPackageId: new Map(),
+						error: `Tagging rule "${rule.name}" OR option ${index + 1} failed: ${getErrorMessage(result.value)}.`,
+					};
+				}
+				for (const workPackage of result.getOrThrow()) {
+					matchedIds.add(workPackage.id);
+				}
+			}
+			matchedIdsByRule.set(rule.id, matchedIds);
+		}
+
+		const itemsByWorkPackageId = new Map<number, TaggingItem[]>();
+		const seenByWorkPackageId = new Map<number, Set<string>>();
+		for (const rule of taggingRules) {
+			const matchedIds = matchedIdsByRule.get(rule.id);
+			if (!matchedIds) continue;
+			for (const id of matchedIds) {
+				const items = itemsByWorkPackageId.get(id) ?? [];
+				const seen = seenByWorkPackageId.get(id) ?? new Set<string>();
+				for (const item of rule.items) {
+					const text = getTaggingItemText(item);
+					if (!text || seen.has(text)) continue;
+					items.push(item);
+					seen.add(text);
+				}
+				itemsByWorkPackageId.set(id, items);
+				seenByWorkPackageId.set(id, seen);
+			}
+		}
+		return { itemsByWorkPackageId };
 	}
 
 	private result(

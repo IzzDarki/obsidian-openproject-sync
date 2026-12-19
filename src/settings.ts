@@ -6,6 +6,7 @@ import {
 	OpenProjectType,
 	SyncFilterGroup,
 	SyncFilterRule,
+	TaggingRule,
 } from './types';
 
 export interface OpenProjectSyncSettings {
@@ -21,6 +22,7 @@ export interface OpenProjectSyncSettings {
 	allowInsecureHttp: boolean;
 	filterGroups: SyncFilterGroup[];
 	mappings: AttributeMappingRule[];
+	taggingRules: TaggingRule[];
 	cachedMetadata: OpenProjectMetadataCache;
 }
 
@@ -64,6 +66,17 @@ export function createDefaultFilterGroup(index = 1): SyncFilterGroup {
 		enabled: true,
 		targetFolder:
 			index === 1 ? 'OpenProject/Assigned' : `OpenProject/Filter-${index}`,
+		alternatives: [alternative],
+	};
+}
+
+export function createDefaultTaggingRule(index = 1): TaggingRule {
+	const alternative = createDefaultFilterRule(index);
+	alternative.name = `Alternative ${index}`;
+	return {
+		id: `tagging-rule-${Date.now()}-${index}`,
+		name: `Tagging rule ${index}`,
+		items: [],
 		alternatives: [alternative],
 	};
 }
@@ -222,6 +235,7 @@ export const DEFAULT_SETTINGS: OpenProjectSyncSettings = {
 		},
 	],
 	mappings: [...DEFAULT_MAPPINGS],
+	taggingRules: [],
 	cachedMetadata: { ...EMPTY_METADATA_CACHE },
 };
 
@@ -272,6 +286,47 @@ export function normalizeSettings(
 	settings.mappings = Array.isArray(currentSettings.mappings)
 		? currentSettings.mappings
 		: [...DEFAULT_SETTINGS.mappings];
+	settings.taggingRules = Array.isArray(currentSettings.taggingRules)
+		? currentSettings.taggingRules.map((rule) => ({
+				...rule,
+				items: Array.isArray(rule.items)
+					? rule.items
+							.filter(
+								(item) =>
+									item &&
+									(item.type === 'tag' || item.type === 'link') &&
+									typeof item.value === 'string',
+							)
+							.map((item) => ({ ...item }))
+					: [],
+				alternatives: Array.isArray(rule.alternatives)
+					? rule.alternatives.map((alternative) => ({
+							...alternative,
+							assigneeValues: Array.isArray(alternative.assigneeValues)
+								? [...alternative.assigneeValues]
+								: [],
+							responsibleValues: Array.isArray(alternative.responsibleValues)
+								? [...alternative.responsibleValues]
+								: [],
+							dateScopes: Array.isArray(alternative.dateScopes)
+								? [...alternative.dateScopes]
+								: [],
+							statusIds: Array.isArray(alternative.statusIds)
+								? [...alternative.statusIds]
+								: [],
+							projectIds: Array.isArray(alternative.projectIds)
+								? [...alternative.projectIds]
+								: [],
+							typeIds: Array.isArray(alternative.typeIds)
+								? [...alternative.typeIds]
+								: [],
+							categoryIds: Array.isArray(alternative.categoryIds)
+								? [...alternative.categoryIds]
+								: [],
+						}))
+					: [],
+			}))
+		: [];
 	settings.anchorProperty = settings.anchorProperty.trim() || 'openproject_id';
 	settings.filenameTemplate =
 		settings.filenameTemplate.trim() || DEFAULT_SETTINGS.filenameTemplate;
