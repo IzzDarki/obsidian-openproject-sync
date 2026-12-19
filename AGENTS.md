@@ -138,6 +138,12 @@ Follow Obsidian's **Developer Policies** and **Plugin Guidelines**. In particula
 - Avoid Node/Electron APIs if you want mobile compatibility; set `isDesktopOnly` accordingly.
 - Prefer `async/await` over promise chains; handle errors gracefully.
 
+## Coding Principles
+- Every feature must be built on a clean mental model. Prefer a simple, well-structured and beautiful design. 
+- Do not use ad-hoc workarounds. Don't fix issues with special-case handling. Don't introduce code duplication. If a change feels forced or fights the existing structure, step back and refine the underlying design instead.
+- Write self-explanatory code first. Add comments for anything that does not speak for itself, focusing on *why* a decision, invariant, or constraint exists rather than restating *what* the code does.
+- Use a functional coding style. In particular, use `map` and `filter` instead of for loops, and use `Result<Success, Failure>` from `result.ts`.
+
 ## Mobile
 
 - Where feasible, test on iOS and Android.
