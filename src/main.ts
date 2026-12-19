@@ -2,16 +2,18 @@ import { Notice, Plugin, requestUrl } from 'obsidian';
 import { OpenProjectClient } from './api/openproject-client';
 import { registerCommands } from './commands';
 import {
+	EMPTY_METADATA_CACHE,
 	OpenProjectSyncSettings,
 	normalizeSettings,
 } from './settings';
 import { NoteStore } from './sync/note-store';
 import { SyncEngine, SyncStatusUpdate } from './sync/sync-engine';
-import { SyncRunResult } from './types';
+import { OpenProjectMetadataCache, SyncRunResult } from './types';
 import { OpenProjectSettingTab } from './ui/settings-tab';
 
 export default class OpenProjectSyncPlugin extends Plugin {
 	settings!: OpenProjectSyncSettings;
+	metadataCache: OpenProjectMetadataCache = { ...EMPTY_METADATA_CACHE };
 	client!: OpenProjectClient;
 	syncEngine!: SyncEngine;
 	private statusBarEl!: HTMLElement;
@@ -66,6 +68,12 @@ export default class OpenProjectSyncPlugin extends Plugin {
 	async loadSettings(): Promise<void> {
 		const loaded = (await this.loadData()) as Partial<OpenProjectSyncSettings> | null;
 		this.settings = normalizeSettings(loaded);
+		if (
+			loaded &&
+			Object.prototype.hasOwnProperty.call(loaded, 'cachedMetadata')
+		) {
+			await this.saveSettings();
+		}
 	}
 
 	async saveSettings(): Promise<void> {

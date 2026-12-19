@@ -79,7 +79,7 @@ export function transformToObsidian(
 	rawValue: unknown,
 	rule: AttributeMappingRule,
 	wp: OpenProjectWorkPackage,
-	metadata: OpenProjectMetadataCache,
+	metadata: Pick<OpenProjectMetadataCache, 'statuses'>,
 	existingFrontmatter?: Record<string, unknown>,
 ): Result<unknown, string> {
 	if (rule.transform === 'transition_datetime') {
@@ -168,7 +168,7 @@ export function workPackageToFrontmatter(
 	rules: AttributeMappingRule[],
 	anchorProperty: string,
 	baseUrl = '',
-	metadata: OpenProjectMetadataCache,
+	metadata: Pick<OpenProjectMetadataCache, 'statuses'>,
 	existingFrontmatter?: Record<string, unknown>,
 ): Record<string, unknown> {
 	const out: Record<string, unknown> = {};

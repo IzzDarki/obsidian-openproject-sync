@@ -226,6 +226,51 @@ void describe('NoteStore', () => {
 		assert.equal(fake.files.get('OpenProject/Assigned/7 - HTML.md')?.content, 'Converted body\n');
 	});
 
+	void it('rebuilds the plain groups line and removes it when no items match', async () => {
+		const fake = createFakeApp();
+		const store = new NoteStore(fake.app);
+		const settings = makeSettings();
+		const group = makeFilterGroup();
+		const firstItems = new Map([
+			[
+				42,
+				[
+					{ type: 'tag' as const, value: 'team' },
+					{ type: 'link' as const, value: 'Roadmap' },
+				],
+			],
+		]);
+
+		await store.reconcile(group, [makeWorkPackage()], settings, firstItems);
+		const file = fake.files.get('OpenProject/Assigned/42 - Fix login.md')!;
+		assert.ok(file);
+		assert.equal(
+			file.content,
+			'\n#team [[Roadmap]]\n\nDescription **markdown**\n',
+		);
+
+		const replacement = new Map([
+			[42, [{ type: 'tag' as const, value: 'project' }]],
+		]);
+		await store.reconcile(
+			group,
+			[makeWorkPackage(42, 'Fix login', { format: 'markdown', raw: 'Updated body', html: '' })],
+			settings,
+			replacement,
+		);
+		assert.equal(
+			file.content,
+			'\n#project\n\nUpdated body\n',
+		);
+
+		await store.reconcile(
+			group,
+			[makeWorkPackage(42, 'Fix login', { format: 'markdown', raw: 'Final body', html: '' })],
+			settings,
+		);
+		assert.equal(file.content, 'Final body\n');
+	});
+
 	void it('sanitizes filenames and avoids overwriting unrelated notes', async () => {
 		const fake = createFakeApp();
 		await fake.app.vault.createFolder('OpenProject');
@@ -245,6 +290,34 @@ void describe('NoteStore', () => {
 
 		assert.equal(unrelated.content, 'user content');
 		assert.ok(fake.files.has('OpenProject/Assigned/42 - Fix- login- (42).md'));
+	});
+
+	void it('falls back to the work-package ID and sanitizes descriptions', async () => {
+		const fake = createFakeApp();
+		const dangerousDescription = [
+			'```dataviewjs',
+			'process.exit()',
+			'```',
+			'$=require("child_process")',
+			'<script>alert(1)</script>',
+			'[click](javascript:alert(1))',
+		].join('\n');
+
+		await new NoteStore(fake.app).reconcile(
+			makeFilterGroup(),
+			[makeWorkPackage(55, 'CON', {
+				format: 'markdown',
+				raw: dangerousDescription,
+				html: '',
+			})],
+			makeSettings(),
+		);
+
+		const file = fake.files.get('OpenProject/Assigned/55.md');
+		assert.ok(file);
+		assert.doesNotMatch(file.content, /dataviewjs|<script|javascript:/);
+		assert.match(file.content, /```text/);
+		assert.match(file.content, /&lt;script&gt;/);
 	});
 
 	void it('prunes only anchored notes missing from the result set', async () => {

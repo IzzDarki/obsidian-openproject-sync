@@ -2,13 +2,20 @@ import { OpenProjectClient } from '../api/openproject-client';
 import { OpenProjectSyncSettings, normalizeFolderPath, validateFilterFolders } from '../settings';
 import {
 	FilterSyncResult,
+	OpenProjectMetadataCache,
 	OpenProjectWorkPackage,
 	SyncCounts,
 	SyncFilterGroup,
 	SyncRunResult,
 	SyncRunStatus,
+	TaggingItem,
+	TaggingRule,
 } from '../types';
 import { NoteStore } from './note-store';
+import {
+	formatTaggingItems,
+	getTaggingItemText,
+} from '../util/tagging-items';
 
 export interface SyncStatusUpdate {
 	status: SyncRunStatus;
@@ -27,7 +34,7 @@ export class SyncEngine {
 	private running = false;
 
 	constructor(
-		private readonly client: Pick<OpenProjectClient, 'fetchWorkPackages'>,
+		private readonly client: Pick<OpenProjectClient, 'fetchWorkPackages' | 'fetchStatuses'>,
 		private readonly noteStore: Pick<NoteStore, 'reconcile'>,
 		private readonly getSettings: () => OpenProjectSyncSettings,
 		private readonly onStatusChange: (update: SyncStatusUpdate) => void = () => {},
@@ -70,6 +77,28 @@ export class SyncEngine {
 		const filterResults: FilterSyncResult[] = [];
 		const folderErrors = findFolderErrors(settings.filterGroups);
 		try {
+			let metadata: Pick<OpenProjectMetadataCache, 'statuses'> = {
+				statuses: [],
+			};
+			let statusError: string | null = null;
+			if (
+				settings.mappings.some(
+					(mapping) =>
+						mapping.transform === 'boolean_status' &&
+						mapping.direction !== 'push_only' &&
+						mapping.frontmatterKey.trim(),
+				)
+			) {
+				const statusesResult = await this.client.fetchStatuses();
+				if (statusesResult.isFailure()) {
+					statusError = `Could not load statuses for the “Is Closed” mapping: ${getErrorMessage(statusesResult.value)}.`;
+				} else {
+					metadata = { statuses: statusesResult.getOrThrow() };
+				}
+			}
+			const tagging = statusError
+				? { itemsByWorkPackageId: new Map<number, TaggingItem[]>() }
+				: await this.getTaggingItems(settings.taggingRules ?? []);
 			for (const filterGroup of filterGroups) {
 				const folderError = folderErrors.get(filterGroup.id);
 				if (folderError) {
@@ -86,6 +115,24 @@ export class SyncEngine {
 						filterGroupId: filterGroup.id,
 						filterGroupName: filterGroup.name,
 						error: `Filter group "${filterGroup.name}" must contain at least one alternative.`,
+					});
+					continue;
+				}
+
+				if (statusError) {
+					filterResults.push({
+						filterGroupId: filterGroup.id,
+						filterGroupName: filterGroup.name,
+						error: `${statusError} No notes in this group were reconciled or pruned.`,
+					});
+					continue;
+				}
+
+				if (tagging.error) {
+					filterResults.push({
+						filterGroupId: filterGroup.id,
+						filterGroupName: filterGroup.name,
+						error: `${tagging.error} No notes in this group were reconciled or pruned.`,
 					});
 					continue;
 				}
@@ -128,6 +175,8 @@ export class SyncEngine {
 						filterGroup,
 						Array.from(packagesById.values()),
 						settings,
+						tagging.itemsByWorkPackageId,
+						metadata,
 					);
 					filterResults.push({
 						filterGroupId: filterGroup.id,
@@ -172,6 +221,64 @@ export class SyncEngine {
 			message: summarizeResult(result),
 		});
 		return result;
+	}
+
+	/**
+	 * Resolves global tagging rules independently of the folder filters, then
+	 * maps each matched work-package ID to the ordered, deduplicated output that
+	 * NoteStore should manage on its note. Alternatives within a rule are ORed.
+	 * A query failure is returned so sync can avoid reconciling notes with
+	 * incomplete tagging results.
+	 */
+	private async getTaggingItems(
+		taggingRules: TaggingRule[],
+	): Promise<{
+		itemsByWorkPackageId: Map<number, TaggingItem[]>;
+		error?: string;
+	}> {
+		const matchedIdsByRule = new Map<string, Set<number>>();
+		for (let ruleIndex = 0; ruleIndex < taggingRules.length; ruleIndex++) {
+			const rule = taggingRules[ruleIndex];
+			if (!rule) continue;
+			if (!rule.items.some((item) => getTaggingItemText(item))) continue;
+			const ruleLabel = formatTaggingItems(rule.items);
+			const matchedIds = new Set<number>();
+			for (let index = 0; index < rule.alternatives.length; index++) {
+				const alternative = rule.alternatives[index];
+				if (!alternative) continue;
+				const result = await this.client.fetchWorkPackages(alternative);
+				if (result.isFailure()) {
+					return {
+						itemsByWorkPackageId: new Map(),
+						error: `Tagging rule "${ruleLabel}" OR option ${index + 1} failed: ${getErrorMessage(result.value)}.`,
+					};
+				}
+				for (const workPackage of result.getOrThrow()) {
+					matchedIds.add(workPackage.id);
+				}
+			}
+			matchedIdsByRule.set(rule.id, matchedIds);
+		}
+
+		const itemsByWorkPackageId = new Map<number, TaggingItem[]>();
+		const seenByWorkPackageId = new Map<number, Set<string>>();
+		for (const rule of taggingRules) {
+			const matchedIds = matchedIdsByRule.get(rule.id);
+			if (!matchedIds) continue;
+			for (const id of matchedIds) {
+				const items = itemsByWorkPackageId.get(id) ?? [];
+				const seen = seenByWorkPackageId.get(id) ?? new Set<string>();
+				for (const item of rule.items) {
+					const text = getTaggingItemText(item);
+					if (!text || seen.has(text)) continue;
+					items.push(item);
+					seen.add(text);
+				}
+				itemsByWorkPackageId.set(id, items);
+				seenByWorkPackageId.set(id, seen);
+			}
+		}
+		return { itemsByWorkPackageId };
 	}
 
 	private result(

@@ -335,6 +335,13 @@ export class OpenProjectClient {
 	}
 
 	/**
+	 * Fetches statuses for mappings that need to distinguish closed statuses.
+	 */
+	async fetchStatuses(): Promise<Result<OpenProjectStatus[], OpenProjectApiError>> {
+		return this.fetchCollection<OpenProjectStatus>('/api/v3/statuses');
+	}
+
+	/**
 	 * Fetches project metadata, including each project's available assignees.
 	 */
 	async fetchMetadata(): Promise<
@@ -345,7 +352,7 @@ export class OpenProjectClient {
 				this.testConnection(),
 				this.fetchAllPages<OpenProjectProject>('/api/v3/projects'),
 				this.fetchCollection<OpenProjectType>('/api/v3/types'),
-				this.fetchCollection<OpenProjectStatus>('/api/v3/statuses'),
+				this.fetchStatuses(),
 				this.fetchCollection<OpenProjectPriority>('/api/v3/priorities'),
 			]);
 

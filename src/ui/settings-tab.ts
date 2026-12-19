@@ -13,6 +13,7 @@ import type OpenProjectSyncPlugin from '../main';
 import {
 	createDefaultFilterGroup,
 	createDefaultFilterRule,
+	createDefaultTaggingRule,
 	DEFAULT_MAPPINGS,
 	getCategoriesForProjects,
 	getTypesForProjects,
@@ -26,8 +27,13 @@ import {
 	OpenProjectAttributeKey,
 	SyncFilterGroup,
 	SyncFilterRule,
+	TaggingRule,
 	ValueTransformType,
 } from '../types';
+import {
+	formatTaggingItems,
+	parseTaggingItems,
+} from '../util/tagging-items';
 
 type SettingControlKey =
 	| 'baseUrl'
@@ -41,6 +47,9 @@ type SettingControlKey =
 // The runtime supports page IDs, but the installed Obsidian typings omit them.
 type SettingDefinitionPageWithId =
 	SettingDefinitionPage<SettingControlKey> & { id: string };
+
+const TAGGING_INPUT_HINT =
+	'Enter tags (#tag) and wikilinks ([[Note name]]) separated by spaces. Example: #tag1 [[OpenProject Tasks]].';
 
 export class OpenProjectSettingTab extends PluginSettingTab {
 	private readonly plugin: OpenProjectSyncPlugin;
@@ -155,6 +164,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 					},
 				],
 			},
+			this.getTaggingListDefinition(),
 			this.getFilterListDefinition(),
 			{
 				type: 'page',
@@ -323,7 +333,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 	}
 
 	private getMetadataDescription(): string {
-		const cache = this.plugin.settings.cachedMetadata;
+		const cache = this.plugin.metadataCache;
 		return cache.lastFetchedAt
 			? `Connected as ${cache.currentUserName ?? 'unknown'} · ${cache.projects.length} projects, ${cache.types.length} types, ${cache.statuses.length} statuses, ${cache.categories.length} categories.${cache.warnings?.length ? ' Some filter options may be incomplete.' : ''}`
 			: 'Verify credentials and load projects, assignees, types, statuses, and categories for filter selection.';
@@ -342,8 +352,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 							const result = await this.plugin.client.fetchMetadata();
 							await result.match(
 								async (metadata) => {
-									this.plugin.settings.cachedMetadata = metadata;
-									await this.plugin.saveSettings();
+									this.plugin.metadataCache = metadata;
 									const warnings = metadata.warnings?.length
 										? ` Some filter options may be incomplete: ${metadata.warnings.join(' ')}`
 										: '';
@@ -545,6 +554,204 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		}
 	}
 
+	private getTaggingListDefinition(): SettingDefinitionItem<SettingControlKey> {
+		const rules = this.plugin.settings.taggingRules;
+		return {
+			type: 'list',
+			heading: 'Tagging',
+			emptyState: 'No tagging rules yet. Add a rule to add tags or links to synced notes.',
+			addItem: {
+				name: 'Add Tagging Rule',
+				action: () => {
+					rules.push(createDefaultTaggingRule(rules.length + 1));
+					this.persistSettingsListChanges();
+				},
+			},
+			onDelete: (index) => {
+				const rule = rules[index];
+				if (rule) this.requestTaggingRuleDeletion(rule.id);
+			},
+			onReorder: (oldIndex, newIndex) => {
+				const [rule] = rules.splice(oldIndex, 1);
+				if (rule) {
+					rules.splice(newIndex, 0, rule);
+					this.persistSettingsListChanges();
+				}
+			},
+			items: rules.map((rule): SettingDefinitionPageWithId => ({
+				type: 'page',
+				id: `tagging-${rule.id}`,
+				name: formatTaggingItems(rule.items) || 'No tags or wikilinks',
+				items: this.getTaggingRulePageItems(rule),
+			})),
+		};
+	}
+
+	private getTaggingRulePageItems(
+		rule: TaggingRule,
+	): SettingDefinitionItem<SettingControlKey>[] {
+		return [
+			{
+				name: 'Tags and wikilinks',
+				desc: TAGGING_INPUT_HINT,
+				render: (setting) => {
+					setting.setDesc(TAGGING_INPUT_HINT);
+					setting.addText((text) => {
+						text
+							.setPlaceholder('#tag1 [[OpenProject Tasks]] #tag2/ahh')
+							.setValue(formatTaggingItems(rule.items))
+							.onChange(async (value) => {
+								const parsed = parseTaggingItems(value);
+								if (parsed.isFailure()) {
+									setting.setErrorMessage(
+										parsed.toNullableFailure() ?? 'Invalid tagging input.',
+									);
+									text.inputEl.setAttribute('aria-invalid', 'true');
+									return;
+								}
+								setting.setErrorMessage(null);
+								text.inputEl.removeAttribute('aria-invalid');
+								rule.items = parsed.getOrThrow();
+								await this.plugin.saveSettings();
+							});
+						text.inputEl.addEventListener('blur', () => {
+							if (parseTaggingItems(text.inputEl.value).isSuccess()) {
+								this.update();
+							}
+						});
+					});
+				},
+			},
+			this.getFilterAlternativesDefinition(
+				rule.alternatives,
+				(alternativeId) =>
+					this.requestTaggingFilterRuleDeletion(rule.id, alternativeId),
+				'Match Any of These Rules',
+			),
+			{
+				name: 'Remove tagging rule',
+				desc: 'Remove this tagging rule.',
+				render: (setting) => {
+					setting.addButton((button) =>
+						button
+							.setButtonText('Remove tagging rule')
+							.setIcon('trash')
+							.setDestructive()
+							.onClick(() => this.requestTaggingRuleDeletion(rule.id)),
+					);
+				},
+			},
+		];
+	}
+
+	private requestTaggingRuleDeletion(ruleId: string): void {
+		const rule = this.plugin.settings.taggingRules.find(
+			(candidate) => candidate.id === ruleId,
+		);
+		if (!rule) return;
+		this.confirmDeletion(
+			'Remove tagging rule?',
+			'Remove this tagging rule? This cannot be undone.',
+			'Remove Rule',
+			() => {
+				const index = this.plugin.settings.taggingRules.findIndex(
+					(candidate) => candidate.id === ruleId,
+				);
+				if (index !== -1) {
+					this.plugin.settings.taggingRules.splice(index, 1);
+					this.persistSettingsListChanges();
+				}
+			},
+		);
+	}
+
+	private requestTaggingFilterRuleDeletion(
+		taggingRuleId: string,
+		filterRuleId: string,
+	): void {
+		const rule = this.plugin.settings.taggingRules.find(
+			(candidate) => candidate.id === taggingRuleId,
+		);
+		const alternative = rule?.alternatives.find(
+			(candidate) => candidate.id === filterRuleId,
+		);
+		if (!rule || !alternative) return;
+		this.confirmDeletion(
+			'Delete OR rule?',
+			'Remove this alternative from the tagging rule? This cannot be undone.',
+			'Delete OR rule',
+			() => {
+				const index = rule.alternatives.findIndex(
+					(candidate) => candidate.id === filterRuleId,
+				);
+				if (index !== -1) {
+					rule.alternatives.splice(index, 1);
+					this.persistSettingsListChanges();
+				}
+			},
+		);
+	}
+
+	private getFilterAlternativesDefinition(
+		alternatives: SyncFilterRule[],
+		requestDeletion: (ruleId: string) => void,
+		heading: string,
+	): SettingDefinitionItem<SettingControlKey> {
+		return {
+			type: 'list',
+			heading,
+			emptyState: 'No rules yet. Add a rule to make this configuration usable.',
+			addItem: {
+				name: 'Add Rule',
+				action: () => {
+					const nextIndex = alternatives.length + 1;
+					const first = alternatives[0];
+					const rule = first
+						? cloneFilterRule(first, nextIndex)
+						: createDefaultFilterRule(nextIndex);
+					alternatives.push(rule);
+					this.persistSettingsListChanges();
+				},
+			},
+			onDelete: (index) => {
+				const alternative = alternatives[index];
+				if (alternative) requestDeletion(alternative.id);
+			},
+			onReorder: (oldIndex, newIndex) => {
+				const [alternative] = alternatives.splice(oldIndex, 1);
+				if (alternative) {
+					alternatives.splice(newIndex, 0, alternative);
+					this.persistSettingsListChanges();
+				}
+			},
+			items: alternatives.map(
+				(alternative): SettingDefinitionPageWithId => ({
+					type: 'page',
+					id: `filter-rule-${alternative.id}`,
+					name: this.summarizeFilterRule(alternative),
+					page: () => {
+						let page: FilterRuleSettingPage;
+						page = new FilterRuleSettingPage(
+							'Edit Filter Rule',
+							(containerEl) =>
+								this.renderFilterCriteria(
+									containerEl,
+									alternative,
+									() => {
+										page.display();
+										this.update();
+									},
+									() => requestDeletion(alternative.id),
+								),
+							() => this.update(),
+						);
+						return page;
+					},
+				}),
+			),
+		};
+	}
+
 	private getFilterListDefinition(): SettingDefinitionItem<SettingControlKey> {
 		const filterGroups = this.plugin.settings.filterGroups;
 		const folderIssues = new Map(
@@ -564,7 +771,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 					filterGroups.push(
 						createDefaultFilterGroup(filterGroups.length + 1),
 					);
-					this.persistFilterListChanges();
+					this.persistSettingsListChanges();
 				},
 			},
 			onDelete: (index) => {
@@ -577,7 +784,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 				const [movedFilter] = filterGroups.splice(oldIndex, 1);
 				if (movedFilter) {
 					filterGroups.splice(newIndex, 0, movedFilter);
-					this.persistFilterListChanges();
+					this.persistSettingsListChanges();
 				}
 			},
 			items: filterGroups.map((filterGroup): SettingDefinitionPageWithId => {
@@ -649,81 +856,12 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 					);
 				},
 			},
-			{
-				type: 'list',
-				heading: 'Match Any of These Rules',
-				emptyState: 'No rules yet. Add a rule to make this filter usable.',
-				addItem: {
-					name: 'Add Rule',
-					action: () => {
-						const nextIndex = filterGroup.alternatives.length + 1;
-						const first = filterGroup.alternatives[0];
-						const alternative = first
-							? {
-									...first,
-									id: `filter-rule-${Date.now()}-${nextIndex}`,
-									name: `Alternative ${nextIndex}`,
-									assigneeValues: [...first.assigneeValues],
-									responsibleValues: [...(first.responsibleValues ?? [])],
-									statusIds: [...first.statusIds],
-									projectIds: [...first.projectIds],
-									typeIds: [...first.typeIds],
-									categoryIds: [...first.categoryIds],
-								}
-							: createDefaultFilterRule(nextIndex);
-						filterGroup.alternatives.push(alternative);
-						this.persistFilterListChanges();
-					},
-				},
-				onDelete: (index) => {
-					const alternative = filterGroup.alternatives[index];
-					if (alternative) {
-						this.requestFilterRuleDeletion(
-							filterGroup.id,
-							alternative.id,
-						);
-					}
-				},
-				onReorder: (oldIndex, newIndex) => {
-					const [movedAlternative] = filterGroup.alternatives.splice(
-						oldIndex,
-						1,
-					);
-					if (movedAlternative) {
-						filterGroup.alternatives.splice(newIndex, 0, movedAlternative);
-						this.persistFilterListChanges();
-					}
-				},
-				items: filterGroup.alternatives.map(
-					(alternative): SettingDefinitionPageWithId => ({
-						type: 'page',
-						id: `filter-rule-${alternative.id}`,
-						name: this.summarizeFilterRule(alternative),
-						page: () => {
-							let page: FilterRuleSettingPage;
-							page = new FilterRuleSettingPage(
-								'Edit Filter Rule',
-								(containerEl) =>
-									this.renderFilterCriteria(
-										containerEl,
-										alternative,
-										() => {
-											page.display();
-											this.update();
-										},
-										() =>
-											this.requestFilterRuleDeletion(
-												filterGroup.id,
-												alternative.id,
-											),
-									),
-								() => this.update(),
-							);
-							return page;
-						},
-					}),
-				),
-			},
+			this.getFilterAlternativesDefinition(
+				filterGroup.alternatives,
+				(alternativeId) =>
+					this.requestFilterRuleDeletion(filterGroup.id, alternativeId),
+				'Match Any of These Rules',
+			),
 			{
 				name: 'Delete Filter',
 				desc: 'Remove this filter and all its OR rules.',
@@ -743,7 +881,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 	}
 
 	private summarizeFilterRule(rule: SyncFilterRule): string {
-		const cache = this.plugin.settings.cachedMetadata;
+		const cache = this.plugin.metadataCache;
 		const parts: string[] = [];
 		const getNames = (
 			ids: number[],
@@ -818,7 +956,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		return parts.length > 0 ? parts.join(' · ') : 'All Work Packages';
 	}
 
-	private persistFilterListChanges(): void {
+	private persistSettingsListChanges(): void {
 		void this.plugin.saveSettings().then(
 			() => this.update(),
 			(error: unknown) => {
@@ -847,7 +985,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 				);
 				if (index !== -1) {
 					this.plugin.settings.filterGroups.splice(index, 1);
-					this.persistFilterListChanges();
+					this.persistSettingsListChanges();
 				}
 			},
 		);
@@ -880,7 +1018,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 					) ?? -1;
 				if (currentGroup && index !== -1) {
 					currentGroup.alternatives.splice(index, 1);
-					this.persistFilterListChanges();
+					this.persistSettingsListChanges();
 				}
 			},
 		);
@@ -968,7 +1106,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		refreshPage: () => void,
 		deleteRule: () => void,
 	): void {
-		const cache = this.plugin.settings.cachedMetadata;
+		const cache = this.plugin.metadataCache;
 
 		this.renderMultiSelect(
 			cardEl,
@@ -1174,7 +1312,7 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 		if (options.length === 0) {
 			setting.setDesc(
 				description ??
-					(this.plugin.settings.cachedMetadata.lastFetchedAt
+					(this.plugin.metadataCache.lastFetchedAt
 						? 'No options available for the selected project(s).'
 						: 'Run "Test & Refresh" above to load available options from OpenProject.'),
 			);
@@ -1267,6 +1405,21 @@ export class OpenProjectSettingTab extends PluginSettingTab {
 			}
 		}
 	}
+}
+
+function cloneFilterRule(rule: SyncFilterRule, index: number): SyncFilterRule {
+	return {
+		...rule,
+		id: `filter-rule-${Date.now()}-${index}`,
+		name: `Alternative ${index}`,
+		assigneeValues: [...rule.assigneeValues],
+		responsibleValues: [...(rule.responsibleValues ?? [])],
+		statusIds: [...rule.statusIds],
+		projectIds: [...rule.projectIds],
+		typeIds: [...rule.typeIds],
+		categoryIds: [...rule.categoryIds],
+		dateScopes: [...rule.dateScopes],
+	};
 }
 
 class FilterRuleSettingPage extends SettingPage {

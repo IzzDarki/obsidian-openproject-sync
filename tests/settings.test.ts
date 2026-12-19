@@ -12,6 +12,7 @@ import {
 	validateFilterFolders,
 	NOTETASKS_MAPPINGS,
 } from '../src/settings';
+import { TaggingRule } from '../src/types';
 
 void describe('normalizeFolderPath', () => {
 	void it('trims whitespace and leading/trailing slashes', () => {
@@ -48,6 +49,20 @@ void describe('normalizeSettings', () => {
 		assert.ok(Array.isArray(settings.mappings));
 	});
 
+	void it('drops metadata left behind by older persisted settings', () => {
+		const settings = normalizeSettings({
+			cachedMetadata: {
+				...EMPTY_METADATA_CACHE,
+				currentUserName: 'Previously cached user',
+			},
+		} as Partial<ReturnType<typeof normalizeSettings>>);
+
+		assert.equal(
+			Object.prototype.hasOwnProperty.call(settings, 'cachedMetadata'),
+			false,
+		);
+	});
+
 	void it('defaults missing selections without migrating the old assigned-to-me flag', () => {
 		const group = createDefaultFilterGroup(1);
 		const alternative = group.alternatives[0];
@@ -68,6 +83,41 @@ void describe('normalizeSettings', () => {
 			settings.filterGroups[0]?.alternatives[0]?.responsibleValues,
 			[],
 		);
+	});
+
+	void it('defaults tagging rules and normalizes their ordered output and OR filters', () => {
+		const defaults = normalizeSettings(null);
+		assert.deepEqual(defaults.taggingRules, []);
+
+		const settings = normalizeSettings({
+			taggingRules: [
+				{
+					id: 'global',
+					items: [
+						{ type: 'tag', value: 'team' },
+						{ type: 'link', value: 'Roadmap' },
+						{ type: 'invalid', value: 'ignored' },
+					] as unknown as TaggingRule['items'],
+					alternatives: [
+						{
+							...createDefaultFilterRule(1),
+							dateScopes: undefined as never,
+							projectIds: undefined as never,
+						},
+					],
+				},
+			],
+		});
+
+		assert.deepEqual(
+			settings.taggingRules[0]?.items,
+			[
+				{ type: 'tag', value: 'team' },
+				{ type: 'link', value: 'Roadmap' },
+			],
+		);
+		assert.deepEqual(settings.taggingRules[0]?.alternatives[0]?.dateScopes, []);
+		assert.deepEqual(settings.taggingRules[0]?.alternatives[0]?.projectIds, []);
 	});
 });
 

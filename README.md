@@ -3,7 +3,10 @@
 OpenProject Sync brings selected OpenProject work packages into your Obsidian vault as notes. Each time you sync, the plugin reads the latest information from OpenProject and creates or updates the matching notes in Obsidian.
 
 > [!WARNING]
-> **Sync goes in one direction only: OpenProject → Obsidian.** OpenProject remains unchanged: editing a note in Obsidian will not update its work package.
+> **Sync goes in one direction only: OpenProject → Obsidian.** OpenProject remains unchanged: editing a note in Obsidian will not update its work package and any local edits will be silently overwritten.
+
+> [!WARNING]
+> **Remote content is synced into your vault** Work-package subjects and descriptions are written into notes as Markdown, and each sync decides which synced notes move to Trash. The plugin implements basic sanitation of remote content, but cannot protect against a malicious actor with access to your OpenProject instance. Connect only to an HTTPS instance you trust, and keep *Allow insecure HTTP* off.
 
 This plugin is not officially associated with OpenProject.
 
@@ -107,6 +110,8 @@ Use the “NoteTasks compatible” preset to use a mapping made for the (yet unp
 ## Privacy
 
 The plugin contacts only the OpenProject instance you configure. It checks the connection, loads project information for the filter controls, and reads work packages when you sync. It does not send note contents or other vault data, and it does not include any form of telemetry.
+
+The plugin saves its settings locally in Obsidian's plugin data file (`.obsidian/plugins/openproject-sync/data.json`), but does not save OpenProject metadata there. **Test & Refresh** and **Test OpenProject connection** keep the current user's ID and name, project and assignee details, types, statuses, priorities, categories, project/type relationships, refresh time, and any loading warnings in memory only. After restarting Obsidian, select **Test & Refresh** to repopulate filter choices. If a sync uses the “Is Closed” mapping, it fetches statuses once for that sync. The API token itself is stored by Obsidian's Secret Storage; the settings file contains only the selected secret's ID.
 
 ## Development
 
